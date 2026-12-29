@@ -85,15 +85,18 @@ def test_05_attention():
 
 
 def test_06_adam():
-    start = [rand(3, 2), rand(4, seed=1), rand(2, seed=2)]
+    start = [rand(3, 2), rand(4, seed=1), rand(3, seed=3), rand(2, seed=2)]
     ours = [torch.nn.Parameter(p.clone()) for p in start]
     theirs = [torch.nn.Parameter(p.clone()) for p in start]
     settings = {"lr": 0.05, "betas": (0.8, 0.95), "weight_decay": 0.1}
     mine, real = bai.kata_06_adam(ours, **settings), torch.optim.AdamW(theirs, **settings)
-    for _ in range(5):
+    for step in range(1, 6):
+        used = (
+            2 if step < 3 else 3
+        )  # tham số thứ ba tới bước 3 mới có gradient, thứ tư không bao giờ
         for optimizer, params in ((mine, ours), (real, theirs)):
             optimizer.zero_grad()
-            sum((p**4).sum() for p in params[:2]).backward()  # tham số thứ ba không có gradient
+            sum((p**4).sum() for p in params[:used]).backward()
             optimizer.step()
     assert all(torch.allclose(a, b) for a, b in zip(ours, theirs, strict=True))
     assert all(p.is_leaf for p in ours)

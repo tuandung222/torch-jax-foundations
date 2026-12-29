@@ -117,7 +117,7 @@ Trong lúc trace, có hai loại giá trị cùng tồn tại:
 
 | | Biết lúc trace (*static*) | Chưa biết (*traced*) |
 |---|---|---|
-| Gồm | shape, kiểu số, số chiều, số và chuỗi Python, cấu trúc pytree | giá trị trong mảng input, và mọi thứ tính từ nó |
+| Gồm | shape, kiểu số, số chiều, cấu trúc pytree, số và chuỗi viết sẵn trong code hoặc truyền qua tham số static | giá trị trong mảng input, số Python truyền qua tham số thường, và mọi thứ tính từ chúng |
 | Dùng trong `if`, `range`, shape | được | **lỗi** |
 
 Đáp án hai câu dự đoán: `print(x)` in ra tracer (kiểu và shape, không có số), `print(x.shape)` in ra shape thật. `if x.shape[0] > 10` chạy bình thường, `if x > 10` thì lỗi.
@@ -249,7 +249,7 @@ Nhìn vào thấy chương trình tính gradient: cho $b\times1+1$, tức $b+1$.
 ## 7. Câu hỏi phỏng vấn
 
 ??? question "So sánh cách lấy đồ thị của `jax.jit`, `torch.jit.trace` và `torch.compile`."
-    `jax.jit` và `torch.jit.trace` đều chạy thử hàm và quan sát. Khác ở chỗ JAX dùng vật không có giá trị, nên `if` trên giá trị báo lỗi ngay, còn `torch.jit.trace` dùng tensor thật, nên `if` lặng lẽ đóng cứng một nhánh. `torch.compile` đọc bytecode, nên thấy được cả `if` và tự ngắt đồ thị ở đó.
+    `jax.jit` và `torch.jit.trace` đều chạy thử hàm và quan sát. Khác ở chỗ JAX dùng vật không có giá trị, nên `if` trên giá trị báo lỗi ngay, còn `torch.jit.trace` dùng tensor thật, nên `if` bị đóng cứng một nhánh, chỉ kèm một `TracerWarning`. (Bản PyTorch 2.16 đã bỏ `torch.jit.trace` khỏi API công khai, nhưng câu hỏi này vẫn có thể gặp.) `torch.compile` đọc bytecode, nên thấy được cả `if` và tự ngắt đồ thị ở đó.
 
 ??? question "Vì sao `x[mask]` lỗi trong `jit` mà `x[idx]` thì không?"
     Shape của `x[idx]` bằng shape của `idx`, biết lúc trace. Shape của `x[mask]` bằng số phần tử `True`, chỉ biết khi có giá trị. XLA cần mọi shape cố định để cấp bộ nhớ và sinh code. Cách thay thế: giữ nguyên cỡ và nhân với mask, hoặc `jnp.nonzero(mask, size=k)` với `k` là cỡ tối đa.

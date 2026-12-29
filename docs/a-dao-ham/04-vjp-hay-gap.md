@@ -133,7 +133,7 @@ $\bar y$ là gradient của output. Dấu $\odot$ là nhân từng phần tử.
 | $y=\sum x$ | chép $\bar y$ ra | chỉ shape |
 | broadcast | cộng dọc trục đã chép | chỉ shape |
 | $y=x[\text{idx}]$ | cộng $\bar y$ vào vị trí `idx` | `idx` và shape |
-| $y=\max_ix_i$ | $\bar y$ ở vị trí lớn nhất | vị trí đó |
+| $y=\max_ix_i$ | $\bar y$ ở vị trí lớn nhất (bằng nhau thì `x.max()` chia đều, `x.max(dim)` chọn một) | vị trí đó |
 | softmax rồi cross-entropy | $p-y$ | $p$ |
 
 Các công thức này nằm trong file `tools/autograd/derivatives.yaml` của PyTorch. Đây là vài dòng trong đó (bản 2.16, rút gọn):
@@ -156,10 +156,10 @@ Các công thức này nằm trong file `tools/autograd/derivatives.yaml` của 
 ## 6. Câu hỏi phỏng vấn
 
 ??? question "Suy ra gradient của linear layer $Y=XW+b$ với batch."
-    $\bar W=X^\top\bar Y$, $\bar X=\bar YW^\top$, $\bar b=$ tổng $\bar Y$ theo trục batch (vì $b$ được broadcast). Kiểm tra shape: $X$ là $B\times n$, $W$ là $n\times m$, $\bar Y$ là $B\times m$, nên $X^\top\bar Y$ là $n\times m$. Để ý $X^\top\bar Y$ là **tổng** các tích ngoài của từng mẫu trong batch, nên gradient theo từng mẫu đã mất ở bước này. Muốn có gradient từng mẫu thì phải dùng `vmap` (bài C6).
+    $\bar W=X^\top\bar Y$, $\bar X=\bar YW^\top$, $\bar b=$ tổng $\bar Y$ theo trục batch (vì $b$ được broadcast). Kiểm tra shape: $X$ là $B\times n$, $W$ là $n\times m$, $\bar Y$ là $B\times m$, nên $X^\top\bar Y$ là $n\times m$. Để ý $X^\top\bar Y$ là **tổng** các tích ngoài của từng mẫu trong batch, nên gradient theo từng mẫu đã mất ở bước này. Muốn có gradient từng mẫu thì dùng `vmap` hoặc hook (bài [C6](../c-jax/06-ghep-bien-doi.md)).
 
 ??? question "Vì sao `sqrt` hay làm gradient thành `inf` hoặc `nan`?"
-    Đạo hàm là $\frac{1}{2\sqrt x}$, tại 0 là `inf`. Nếu gradient đi tới là 0 thì $0\times\infty$ là `nan`, và `nan` lan ra mọi tham số. Hay gặp khi tính chuẩn hoặc độ lệch chuẩn của một vector toàn số 0. Cách sửa: `sqrt(x + eps)`, hoặc `clamp` trước khi lấy căn.
+    Đạo hàm là $\frac{1}{2\sqrt x}$, tại 0 là `inf`. Nếu gradient đi tới là 0 thì $0\times\infty$ là `nan`, và `nan` lan ra mọi tham số. Hay gặp khi **tự viết** chuẩn của một vector bằng `(x**2).sum().sqrt()` và vector đó toàn số 0. `x.norm()` và `x.std()` của PyTorch đã xử lý trường hợp này (gradient bằng 0), còn `jnp.linalg.norm` và `jnp.std` của JAX thì vẫn cho `nan`. Cách sửa: `sqrt(x + eps)`, hoặc `clamp` trước khi lấy căn.
 
 ??? question "Đã dùng `torch.where` để tránh chia cho 0 mà vẫn `nan`, vì sao?"
     Vì **cả hai nhánh** đều được tính và đều có gradient. Nhánh không được chọn nhận gradient 0, nhưng $0\times\infty$ hoặc $0\times$`nan` vẫn là `nan`. Vì vậy `where` ở ngoài là chưa đủ, phải làm cho input của nhánh đó an toàn trước. Tự thử sửa rồi so với tình huống 6 ở bài [D2](../d-so-sanh/02-tim-loi.md). JAX bị y hệt với `jnp.where`.

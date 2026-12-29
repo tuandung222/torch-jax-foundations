@@ -115,21 +115,21 @@ class kata_06_adam:
     def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01):
         self.params = list(params)
         self.lr, self.betas, self.eps, self.weight_decay = lr, betas, eps, weight_decay
-        self.t = 0
+        self.t = [0] * len(self.params)  # mỗi tham số đếm bước riêng
         self.m = [torch.zeros_like(p) for p in self.params]
         self.v = [torch.zeros_like(p) for p in self.params]
 
     @torch.no_grad()
     def step(self):
-        self.t += 1
         b1, b2 = self.betas
-        for p, m, v in zip(self.params, self.m, self.v, strict=True):
+        for i, (p, m, v) in enumerate(zip(self.params, self.m, self.v, strict=True)):
             if p.grad is None:
                 continue
+            self.t[i] += 1
             p.mul_(1 - self.lr * self.weight_decay)
             m.mul_(b1).add_(p.grad, alpha=1 - b1)
             v.mul_(b2).addcmul_(p.grad, p.grad, value=1 - b2)
-            m_hat, v_hat = m / (1 - b1**self.t), v / (1 - b2**self.t)
+            m_hat, v_hat = m / (1 - b1 ** self.t[i]), v / (1 - b2 ** self.t[i])
             p.sub_(self.lr * m_hat / (v_hat.sqrt() + self.eps))
 
     def zero_grad(self):
@@ -216,7 +216,7 @@ def kata_10_kv_cache(x, qkv, out, heads, cache=None):
     total = k.shape[2]
     scores = q @ k.transpose(-2, -1) / math.sqrt(dim // heads)
     # hàng i là token thứ (total - T + i), được nhìn các cột 0..total - T + i
-    future = torch.ones(T, total, dtype=torch.bool).triu(total - T + 1)
+    future = torch.ones(T, total, dtype=torch.bool, device=x.device).triu(total - T + 1)
     weights = scores.masked_fill(future, -torch.inf).softmax(dim=-1)
     return (weights @ v).transpose(1, 2).reshape(B, T, dim) @ out, (k, v)
 

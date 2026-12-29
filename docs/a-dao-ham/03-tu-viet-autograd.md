@@ -123,7 +123,7 @@ print(unbroadcast(g, ()))
 
 Có một cặp đối xứng đáng nhớ, và bài C5 sẽ gặp lại: **forward chép ra thì backward cộng lại, forward cộng lại thì backward chép ra**.
 
-Quên bước này là lỗi thầm lặng: `b.grad` có shape $4\times3$, rồi `b -= lr * b.grad` lại broadcast tiếp, và `b` biến thành ma trận mà không có thông báo nào.
+Quên bước này là lỗi thầm lặng: `b.grad` có shape $4\times3$, rồi `b = b - lr * b.grad` lại broadcast tiếp, và `b` biến thành ma trận $4\times3$ mà không có thông báo nào. (Viết `b -= ...` thì may hơn: numpy báo lỗi, vì không ghi được kết quả $4\times3$ vào mảng 3 phần tử.)
 
 ## 5. Bản đầy đủ: `mini.tape`
 

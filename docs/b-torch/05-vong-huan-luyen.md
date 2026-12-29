@@ -103,7 +103,7 @@ $$
 -\text{lr}\;\frac{\hat m}{\sqrt{\hat v}+\varepsilon}.
 $$
 
-Dấu mũ trên $m$ và $v$ là phần sửa cho những bước đầu. Lấy $g=1$: vì $m$ và $v$ khởi đầu từ 0, sau bước đầu $m=0.1$ và $v=0.001$, nhỏ hơn thật rất nhiều. **Bias correction** chia lại cho $1-\beta^t$: $\hat m=0.1/0.1=1$, $\hat v=0.001/0.001=1$. Với $g$ bất kỳ thì $\hat m=g$, $\hat v=g^2$. Vậy bước đầu tiên có độ lớn đúng bằng lr, **bất kể** gradient là $0.001$ hay $1000$.
+Dấu mũ trên $m$ và $v$ là phần sửa cho những bước đầu. Lấy $g=1$: vì $m$ và $v$ khởi đầu từ 0, sau bước đầu $m=0.1$ và $v=0.001$, nhỏ hơn thật rất nhiều. **Bias correction** chia lại cho $1-\beta^t$: $\hat m=0.1/0.1=1$, $\hat v=0.001/0.001=1$. Với $g$ bất kỳ thì $\hat m=g$, $\hat v=g^2$. Vậy bước đầu tiên có độ lớn gần đúng bằng lr, dù gradient là $0.001$ hay $1000$ (miễn là $|g|$ lớn hơn nhiều so với $\varepsilon=10^{-8}$).
 
 **AdamW** khác ở chỗ đặt weight decay. Lấy $w=10$, $g=1$, lr $=0.1$, weight decay $=0.1$:
 
@@ -229,7 +229,7 @@ Quên `unscale_` thì ngưỡng clip 1.0 được so với gradient đã phóng 
 
 !!! warning "Các phát biểu cần sửa"
     - **"Adam tự chỉnh learning rate nên không cần warmup."** Những bước đầu $v$ được ước lượng từ rất ít mẫu nên dao động mạnh. Warmup giúp qua giai đoạn đó.
-    - **"L2 regularization và weight decay là một."** Với SGD thì như nhau (sau khi đổi hệ số). Với Adam thì khác, như ví dụ trên.
+    - **"L2 regularization và weight decay là một."** Với SGD **không momentum** thì như nhau (sau khi đổi hệ số). Có momentum, hoặc dùng Adam như ví dụ trên, thì khác.
     - **"Mixed precision là đổi cả mô hình sang 16 bit."** `autocast` giữ trọng số ở float32. `model.half()` mới là đổi hết.
 
 ## 8. Câu hỏi phỏng vấn

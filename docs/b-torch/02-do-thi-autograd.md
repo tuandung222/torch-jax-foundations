@@ -71,7 +71,7 @@ x là leaf: True tensor([2., 2.]) | y là leaf: False tensor([1., 1.])
 w là leaf: False
 ```
 
-Dòng cuối là lỗi thật: `.double()` hay `.to("cuda")` là một phép tính, nên `w` không còn là leaf, `w.grad` sẽ luôn là `None`, và optimizer không cập nhật được nó. Phải chuyển trước rồi mới đặt `requires_grad`: `torch.randn(3, device="cuda", requires_grad=True)`.
+Dòng cuối là lỗi thật: `.double()` hay `.to("cuda")` là một phép tính, nên `w` không còn là leaf, `w.grad` sẽ luôn là `None`, và optimizer từ chối nhận nó (`can't optimize a non-leaf Tensor`). Phải chuyển trước rồi mới đặt `requires_grad`: `torch.randn(3, device="cuda", requires_grad=True)`.
 
 ## 3. Lúc backward: engine đi thế nào
 
@@ -154,7 +154,14 @@ print("đồ thị sau 100 bước sâu", depth(total.grad_fn), "nút")
 đồ thị sau 100 bước sâu 103 nút
 ```
 
-103 nút gồm 100 phép cộng vào `total`, rồi một `sum`, một phép nhân và một `AccumulateGrad` của bước đầu tiên. `total` nối 100 đồ thị lại, nên không đồ thị nào được giải phóng. Bộ nhớ tăng đều tới khi hết. Dấu hiệu nhận ra: bộ nhớ GPU tăng sau **mỗi** bước, không phải tăng rồi đứng yên. Sửa bằng `loss.item()` hoặc `loss.detach()`.
+103 nút gồm 100 phép cộng vào `total`, rồi một `sum`, một phép nhân và một `AccumulateGrad` của bước đầu tiên. `total` nối 100 đồ thị lại, nên không đồ thị nào được giải phóng. Dấu hiệu nhận ra: bộ nhớ GPU tăng sau **mỗi** bước, không phải tăng rồi đứng yên.
+
+Tăng nhanh hay chậm tùy `loss` đã qua backward chưa:
+
+- **Chưa backward** (vòng đánh giá quên `no_grad`, gom output vào list): toàn bộ activation của mọi bước bị giữ, bộ nhớ hết rất nhanh.
+- **Đã backward:** activation đã được trả lại, chỉ còn các nút rỗng và các số loss, nên rò rỉ rất chậm và khó để ý hơn.
+
+Sửa bằng `loss.item()` hoặc `loss.detach()`.
 
 `.item()` còn một điểm cần biết: với GPU, nó bắt CPU **đợi** GPU tính xong, nên gọi ở mỗi bước sẽ làm chậm. Gom `loss.detach()` lại rồi in sau mỗi 100 bước thì tốt hơn.
 
@@ -196,7 +203,7 @@ Trong `mini.tape`, điều này chạy được nhờ các hàm backward viết 
 !!! warning "Các phát biểu cần sửa"
     - **"`backward()` cập nhật tham số."** Nó chỉ tính gradient. `optimizer.step()` mới sửa tham số.
     - **"Đồ thị chứa các phép tính forward."** Các nút là phép tính **backward**. Forward đã chạy xong, chỉ để lại giá trị cần thiết.
-    - **"`retain_graph=True` là cách sửa lỗi backward lần hai."** Nó làm lỗi im đi. Trong vòng lặp RNN, nó khiến mỗi bước đi ngược lại toàn bộ lịch sử, càng ngày càng chậm.
+    - **"`retain_graph=True` là cách sửa lỗi backward lần hai."** Trong vòng lặp RNN có `optimizer.step()`, nó thường chỉ đổi lỗi này thành lỗi *modified by an inplace operation*, vì trọng số đã bị sửa. Nếu không có bước cập nhật ở giữa thì mỗi bước đi ngược lại toàn bộ lịch sử, càng ngày càng chậm. Cách đúng là `hidden = hidden.detach()` sau mỗi bước.
 
 ## 9. Câu hỏi phỏng vấn
 
@@ -214,7 +221,7 @@ Trong `mini.tape`, điều này chạy được nhờ các hàm backward viết 
 1. **(Cơ bản)** Viết hàm in cây `grad_fn` cho `loss = F.mse_loss(torch.nn.Linear(3, 1)(x), y)`. Có mấy nút `AccumulateGrad`?
 
 ??? success "Lời giải"
-    Dùng lại hàm `show` ở bài 0. Có hai nút `AccumulateGrad`: cho `weight` và `bias`. `x` và `y` không cần gradient nên cạnh dẫn tới chúng là `None`.
+    Dùng lại hàm `show` ở bài 0, thêm `if node is None: return` ở đầu hàm. Có hai nút `AccumulateGrad`: cho `weight` và `bias`. `x` và `y` không cần gradient nên cạnh dẫn tới chúng là `None`.
 
 2. **(Trung bình)** Hai loss dùng chung một encoder: `l1` và `l2`. So sánh `(l1 + l2).backward()` với `l1.backward(retain_graph=True); l2.backward()`.
 

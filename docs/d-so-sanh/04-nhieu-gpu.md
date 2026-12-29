@@ -89,10 +89,10 @@ Bản tự viết đợi backward xong rồi mới gửi. Trong lúc gửi, GPU 
 
 Cách làm dùng đúng những gì đã học. Nhớ lại bài B2: gradient của một tham số xong khi nút `AccumulateGrad` của nó chạy, và nút này được ưu tiên cao nhất. DDP gắn hook vào nút đó:
 
-1. Lúc khởi tạo, chia tham số thành các nhóm (*bucket*) cỡ 25 MB, theo thứ tự **ngược** với thứ tự khai báo, vì lớp cuối có gradient trước. Nhóm đầu tiên nhỏ hơn, 1 MB, để việc gửi bắt đầu sớm.
+1. Lúc khởi tạo, chia tham số thành các nhóm (*bucket*) cỡ 25 MB, theo thứ tự **ngược** với thứ tự khai báo, vì lớp cuối có gradient trước. Nhóm đầu tiên nhỏ hơn, 1 MB, để việc gửi bắt đầu sớm. Sau bước đầu, DDP xếp lại các nhóm theo thứ tự gradient thật sự tới.
 2. Khi backward chạy, mỗi hook báo "tham số này xong rồi". Cả nhóm xong thì bắt đầu all-reduce cho nhóm đó, không đợi.
 3. Backward đi tiếp các lớp trước trong lúc gradient của lớp sau đang được gửi.
-4. `loss.backward()` chỉ trả về khi mọi nhóm đã gửi xong.
+4. Cuối backward, DDP gọi `wait()` cho mọi nhóm. Với `gloo` thì CPU đợi thật. Với `nccl` thì chỉ hàng đợi của GPU phải đợi, CPU đi tiếp, nhưng `step()` vẫn dùng đúng gradient đã cộng.
 
 Từ đó giải thích được các hành vi hay làm người dùng bối rối:
 
@@ -144,7 +144,7 @@ Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một 
     Không. Phải all-reduce **tổng** loss và **tổng** số token, chia, rồi mới lấy $\exp$. Trung bình của các tỉ số khác với tỉ số của các tổng, và $\exp$ của trung bình khác trung bình của $\exp$.
 
 ??? question "Clip gradient theo chuẩn với FSDP có gì khác?"
-    Mỗi GPU chỉ có một phần gradient, nên chuẩn phải tính qua tất cả: mỗi GPU tính tổng bình phương phần của mình, all-reduce, rồi lấy căn. Dùng `clip_grad_norm_` của FSDP, không dùng bản thường trên từng phần. Với DDP thì bản thường đúng, vì sau backward mọi GPU có gradient đầy đủ giống nhau.
+    Mỗi GPU chỉ có một phần gradient, nên chuẩn phải tính qua tất cả: mỗi GPU tính tổng bình phương phần của mình, all-reduce, rồi lấy căn. Với lớp `FullyShardedDataParallel` thì gọi `model.clip_grad_norm_`, không dùng bản thường. Với bản mới `fully_shard`, gradient là `DTensor` (tensor biết mình đang được chia thế nào), nên `torch.nn.utils.clip_grad_norm_` tự tính qua mọi GPU. Với DDP thì bản thường đúng, vì sau backward mọi GPU có gradient đầy đủ giống nhau.
 
 ## 7. Bài tập
 

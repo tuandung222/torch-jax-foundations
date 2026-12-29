@@ -137,7 +137,7 @@ Chúng hay bị lẫn, nhưng làm những việc khác nhau:
 
 Đáp án câu dự đoán thứ hai: **không**. `eval()` mà không có `no_grad()` thì kết quả đúng nhưng vẫn tốn bộ nhớ. `no_grad()` mà không có `eval()` thì Dropout vẫn đang bật, kết quả sai. Đánh giá mô hình cần **cả hai**.
 
-`inference_mode` nghiêm hơn `no_grad`: tensor tạo ra trong đó bị đánh dấu, và không dùng lại được trong phép tính cần gradient.
+`inference_mode` nghiêm hơn `no_grad`: tensor tạo ra trong đó bị đánh dấu, và autograd không **giữ lại** được nó cho backward. Với `b` tạo trong đó và `w` cần gradient, `b * w` báo lỗi (phép nhân phải giữ `b`), còn `b + w` vẫn chạy.
 
 ```python
 import torch

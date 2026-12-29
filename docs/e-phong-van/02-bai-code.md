@@ -118,9 +118,9 @@ Chỉ có một buổi thì làm 01, 03, 05, 06 và 13.
 
 ## Bài 06. AdamW
 
-`kata_06_adam`, 15 phút. Cho cùng kết quả với `torch.optim.AdamW`. Có một tham số không bao giờ nhận gradient.
+`kata_06_adam`, 15 phút. Cho cùng kết quả với `torch.optim.AdamW`. Có một tham số không bao giờ nhận gradient, và một tham số chỉ bắt đầu nhận từ bước 3.
 
-**Người chấm nhìn:** Bias correction; tách weight decay; bỏ qua tham số có `.grad` là `None`; tham số vẫn là leaf.
+**Người chấm nhìn:** Bias correction với số bước đếm **riêng cho từng tham số**; tách weight decay; bỏ qua tham số có `.grad` là `None`; tham số vẫn là leaf.
 
 ??? tip "Gợi ý"
     Weight decay nhân thẳng vào trọng số, trước bước Adam. Nhớ `no_grad` và sửa tại chỗ.

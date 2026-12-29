@@ -168,7 +168,7 @@ giá trị: tensor([0., 2.]) | gradient: tensor([   nan, 0.2500])
 **Quy trình khi thấy `nan`:**
 
 1. **Bước đầu tiên hay sau một lúc?** Ngay bước đầu: dữ liệu có `nan`, hoặc một phép toán sai. Sau một lúc: thường là loss tăng vọt trước đó, nhìn lại chuẩn gradient.
-2. **Forward hay backward?** Loss đã là `nan` thì tìm ở forward. Loss bình thường mà gradient là `nan` thì nghĩ tới `sqrt`, `log`, chia, `norm` tại 0.
+2. **Forward hay backward?** Loss đã là `nan` thì tìm ở forward. Loss bình thường mà gradient là `nan` thì nghĩ tới `sqrt`, `log`, phép chia, hoặc chuẩn tự viết (với JAX là cả `jnp.linalg.norm`) tại 0.
 3. **Tìm đúng phép:** `torch.autograd.set_detect_anomaly(True)` chỉ ra dòng forward tương ứng với backward bị `nan`. JAX có `jax.config.update("jax_debug_nans", True)`, dừng ngay ở phép đầu tiên sinh ra `nan`.
 4. **Có dùng float16 không?** Thử lại với float32. Hết thì là tràn số.
 5. **Mặt nạ attention:** một hàng toàn $-\infty$ (câu rỗng, hoặc padding ở đầu câu) cho softmax là `nan`.
@@ -313,7 +313,7 @@ các mẫu ảnh hưởng tới output 0: [0, 1, 2, 3]
 ## 6. Câu hỏi phỏng vấn
 
 ??? question "Mô hình cho kết quả khác nhau giữa hai lần chạy dù đã đặt seed. Vì sao?"
-    Một số phép trên GPU cộng theo thứ tự không cố định, mà phép cộng số thực trong máy không có tính kết hợp, nên lệch ở chữ số cuối, rồi lớn dần qua huấn luyện. Ngoài ra: DataLoader nhiều worker chưa đặt seed riêng, và `torch.backends.cudnn.benchmark` chọn thuật toán theo lần đo. `torch.use_deterministic_algorithms(True)` ép dùng bản cố định, chậm hơn, và báo lỗi khi một phép không có bản đó.
+    Một số phép trên GPU cộng theo thứ tự không cố định, mà phép cộng số thực trong máy không có tính kết hợp, nên lệch ở chữ số cuối, rồi lớn dần qua huấn luyện. Ngoài ra: code trong worker của DataLoader dùng bộ sinh số không được đặt seed, như `np.random.default_rng()`, và `torch.backends.cudnn.benchmark` chọn thuật toán theo lần đo. `torch.use_deterministic_algorithms(True)` ép dùng bản cố định, chậm hơn, và báo lỗi khi một phép không có bản đó.
 
 ??? question "Đánh giá trên tập validation thì tốt, triển khai thì kém. Phía code thì kiểm tra gì?"
     Quên `model.eval()` ở một trong hai nơi. Tiền xử lý khác nhau. Padding hoặc batch size khác làm output đổi: thử batch 1 so với batch 32 trên cùng mẫu. Kiểu số khác nhau. Rồi mới tới chuyện dữ liệu thay đổi theo thời gian.

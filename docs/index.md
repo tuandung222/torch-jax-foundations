@@ -96,7 +96,7 @@ print(jax.make_jaxpr(lambda a, b: a * b + a)(2.0, 3.0))
 { lambda ; a:f32[] b:f32[]. let c:f32[] = mul a b; d:f32[] = add c a in (d,) }
 ```
 
-Cũng là hai phép tính đó, nhưng ở dạng văn bản: nhân `a` với `b` được `c`, cộng `c` với `a` được `d`. Chữ `f32[]` nghĩa là một số kiểu float32. Mọi thứ khác của JAX (`grad`, `vmap`, `jit`) là **biến đổi chương trình này** thành chương trình khác.
+Cũng là hai phép tính đó, nhưng ở dạng văn bản: nhân `a` với `b` được `c`, cộng `c` với `a` được `d`. Chữ `f32[]` nghĩa là một số kiểu float32. Các phép biến đổi của JAX (`grad`, `vmap`, `jit`) đều dựa trên việc theo dõi các phép tính này rồi **đổi cách làm chúng**.
 
 ## 3. Đi theo đường nào
 

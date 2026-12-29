@@ -54,7 +54,7 @@ sau XLA: sin xuất hiện 1 lần, exp 0 lần
 
 ## 2. Khóa của cache
 
-Khóa gồm: **shape và kiểu số** của từng leaf, **cấu trúc** của pytree, **giá trị** của các tham số static, và **chính hàm đó**. Khác một thứ là trace lại.
+Khóa gồm: **shape và kiểu số** của từng leaf, **cấu trúc** của pytree, **giá trị** của các tham số static, và **chính hàm đó**. Khác một thứ là trace lại. Hai thứ ít gặp hơn cũng nằm trong khóa: `weak_type` (số Python `2.0` khác với `jnp.float32(2.0)`), và cách mảng được chia lên các thiết bị (*sharding*, bài [C7](07-huan-luyen.md)).
 
 ```python
 import jax
@@ -97,11 +97,11 @@ cỡ 3, int32      tổng số lần trace: 5
 
 Khác với `torch.compile`, JAX không tự chuyển sang shape động: **mỗi shape mới là một lần biên dịch**. Với câu có độ dài thay đổi, cách làm thường dùng là đệm về vài mức cố định, chẳng hạn 128, 256, 512 (*bucketing*).
 
-**Ba cách vô tình biên dịch lại mỗi lần gọi:**
+**Ba cách vô tình biên dịch lại:**
 
 - `jax.jit(lambda x: ...)` đặt trong vòng lặp. Mỗi vòng tạo một hàm **mới**, nên cache luôn trống. Đưa `jit` ra ngoài.
 - Tham số static thay đổi liên tục, như truyền `step` làm static.
-- Kích thước batch cuối cùng của epoch bị lẻ. Bỏ batch đó hoặc đệm cho đủ.
+- Batch cuối của epoch bị lẻ: thêm một lần biên dịch cho cỡ đó. Nếu cỡ thay đổi liên tục thì lần nào cũng biên dịch. Bỏ batch lẻ hoặc đệm cho đủ.
 
 ## 3. `static_argnums`
 

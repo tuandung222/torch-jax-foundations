@@ -24,7 +24,9 @@ Cách làm là một **bảng tra** có hai cột khóa, giống bảng hai chi�
 | `aten::mul` | `CPU` | nhân trên CPU |
 | `aten::mul` | `CUDA` | nhân trên GPU |
 | `aten::mul` | `AutogradCPU` | tạo nút `MulBackward0`, giữ input, rồi **gọi tiếp** |
-| `aten::mul` | `AutocastCPU` | đổi kiểu số nếu cần, rồi gọi tiếp |
+| `aten::mm` | `AutocastCPU` | đổi input sang 16 bit, rồi gọi tiếp |
+
+Không phải ô nào cũng có hàm riêng. `aten::mul` không có dòng nào cho `AutocastCPU`, nên khóa đó được bỏ qua (*fallthrough*). Vì vậy dưới autocast, `a @ b` ra 16 bit, còn `a * b` giữ nguyên kiểu số.
 
 - **ATen** là thư viện C++ chứa mọi phép tính của PyTorch. Vì vậy tên phép có tiền tố `aten::`.
 - Hàm C++ thật sự làm một phép trên một loại thiết bị gọi là **kernel**.
@@ -95,7 +97,7 @@ Ba điều thấy được:
 
 - `linear` không có trong danh sách. Nó được tách thành `t` (chuyển vị) và `mm` (nhân ma trận) trước khi tới đây. Những phép như vậy gọi là **composite**: chúng không cần công thức gradient riêng, autograd lấy đạo hàm qua các phép con.
 - Backward cũng chỉ là các phép ATen bình thường. `threshold_backward` là gradient của ReLU, `mm` là $\bar W^\top=X^\top\bar Y$.
-- `detach` xuất hiện là do PyTorch bọc giá trị được giữ lại.
+- `detach` xuất hiện là do PyTorch bọc giá trị được giữ lại. Riêng `detach` cuối cùng là lúc `AccumulateGrad` cất gradient vào `.grad`.
 
 Công cụ đếm FLOP (`torch.utils.flop_counter`), chế độ `FakeTensor` của `torch.compile`, và nhiều công cụ dò lỗi đều dựng trên cơ chế này.
 

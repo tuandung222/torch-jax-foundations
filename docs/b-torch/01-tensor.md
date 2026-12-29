@@ -71,7 +71,7 @@ Dòng cuối có một điều hay: stride bằng **0**. Sang cột kế nhảy 
 
 ## 3. Khi nào `view` không chạy được
 
-`view(6)` muốn một dải liền, stride 1. Với `x`, đi hết hàng này là tới ngay hàng kế, nên được. Với `x.T`, thứ tự cần đọc là `1 4 2 5 3 6`, tức các ô `0 3 1 4 2 5`. Không có stride nào đi được như vậy.
+`view(6)` cần đọc lần lượt cả sáu số với **một** bước nhảy đều. Với `x`, đi hết hàng này là tới ngay hàng kế, nên được. Với `x.T`, thứ tự cần đọc là `1 4 2 5 3 6`, tức các ô `0 3 1 4 2 5`. Không có stride nào đi được như vậy.
 
 ```python
 import torch
@@ -152,11 +152,11 @@ lát lưu ra 4002 KB
 bản chép lưu ra 6 KB
 ```
 
-**`expand` rồi ghi thì hỏng.** Bốn cột dùng chung một ô, ghi vào một cột là đổi cả bốn. PyTorch chặn phần lớn trường hợp này và báo lỗi. Cần ghi thì dùng `repeat` hoặc `.clone()`.
+**`expand` rồi ghi thì hỏng.** Bốn cột dùng chung một ô, ghi vào một cột là đổi cả bốn: `y[:, 0] = 7` chạy êm và đổi mọi cột. PyTorch chỉ báo lỗi khi một lệnh ghi nhiều lần vào cùng một ô, như `y.add_(1)`. Cần ghi thì dùng `repeat` hoặc `.clone()`.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Tensor là một dải số cộng với cách đi trên đó: shape, stride, offset.
-    2. Chuyển vị, cắt lát, broadcast chỉ đổi cách đi. `view` đòi dải liền mạch, `reshape` tự chép khi cần.
+    2. Chuyển vị, cắt lát, broadcast chỉ đổi cách đi. `view` cần các trục được gộp đi đều một bước (tensor liền mạch thì luôn được), `reshape` tự chép khi cần.
     3. `reshape` không đổi thứ tự trục. Muốn đổi thứ tự thì `transpose` hoặc `permute`.
 
 **Lần đọc đầu có thể dừng ở đây**, rồi sang bài [B2](02-do-thi-autograd.md).
@@ -173,7 +173,7 @@ Vì vậy cộng theo hàng và cộng theo cột của một ma trận lớn c�
 
 Với ảnh, có hai cách xếp: `NCHW` để các pixel của cùng một kênh cạnh nhau, `NHWC` để các kênh của cùng một pixel cạnh nhau. Nhiều phép tích chập trên GPU chạy nhanh hơn với kiểu thứ hai, và `x.to(memory_format=torch.channels_last)` đổi **stride** chứ không đổi shape.
 
-**Còn JAX?** Mảng JAX không cho người dùng thấy stride và không có khái niệm view. `x.T` trong JAX, về mặt ngữ nghĩa, là một mảng mới. Việc có chép thật hay không, xếp bộ nhớ thế nào, là do XLA quyết định. XLA là chương trình tối ưu và dịch code của JAX sang lệnh máy, bài [C3](../c-jax/03-jit.md) nói tới. Đổi lại, không bao giờ có chuyện sửa chỗ này mà chỗ kia đổi theo.
+**Còn JAX?** Mảng JAX không cho người dùng thấy stride và không có khái niệm view. `x.T` trong JAX, về mặt ngữ nghĩa, là một mảng mới. Việc có chép thật hay không, xếp bộ nhớ thế nào, là do XLA quyết định. XLA là chương trình tối ưu và dịch code của JAX sang lệnh máy, bài [C3](../c-jax/03-jit.md) nói tới. Đổi lại, giữa các mảng JAX không có chuyện sửa chỗ này mà chỗ kia đổi theo. Ngoại lệ duy nhất cần nhớ nằm ở ranh giới với numpy: trên CPU, `jax.device_put(a)` có thể dùng chung bộ nhớ với mảng numpy `a`, nên sửa `a` sau đó thì mảng JAX đổi theo. `jnp.array(a)` thì luôn chép.
 
 ## 7. Hiểu sai thường gặp
 
@@ -191,7 +191,7 @@ Với ảnh, có hai cách xếp: `NCHW` để các pixel của cùng một kên
     `expand` đặt stride bằng 0 ở trục được kéo ra, không tốn bộ nhớ, và chỉ kéo được trục cỡ 1. `repeat` chép thật. Backward của cả hai đều là cộng dọc theo trục đã kéo.
 
 ??? question "Tensor `(N, 1)` trừ tensor `(N,)` cho shape gì?"
-    `(N, N)`. Shape `(N,)` được hiểu là `(1, N)`, rồi cả hai cùng được kéo ra. Với MSE loss, lỗi này không báo gì, loss vẫn là một số, và mô hình học ra trung bình của target. Đây là lỗi thầm lặng nổi tiếng nhất, nên kiểm tra shape trước khi trừ.
+    `(N, N)`. Shape `(N,)` được hiểu là `(1, N)`, rồi cả hai cùng được kéo ra. Tự viết `((pred - y) ** 2).mean()` thì không có thông báo nào, `F.mse_loss` thì chỉ in một `UserWarning` rồi chạy tiếp. Loss vẫn là một số, và mô hình học ra trung bình của target. Đây là lỗi thầm lặng nổi tiếng nhất, nên kiểm tra shape trước khi trừ.
 
 ## 9. Bài tập
 

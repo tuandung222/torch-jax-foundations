@@ -100,7 +100,7 @@ class Tensor:
         self.requires_grad = requires_grad
         self.grad = None
         self.grad_fn = None
-        self._counter = counter or [0]  # các tensor dùng chung dữ liệu thì dùng chung bộ đếm
+        self._counter = counter or [0]  # detach() dùng chung bộ đếm; reshape và T thì chưa
         self._accumulate = None
 
     shape = property(lambda self: self.data.shape)

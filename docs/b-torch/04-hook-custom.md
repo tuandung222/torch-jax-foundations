@@ -53,7 +53,7 @@ print(saved["relu"].shape)
 torch.Size([3, 8])
 ```
 
-Hook là cách nhiều công cụ hoạt động: đo chuẩn gradient từng lớp, Grad-CAM, và cả DDP (nó gắn hook vào `AccumulateGrad` để gửi gradient đi ngay khi tính xong).
+Hook là cách nhiều công cụ hoạt động: đo chuẩn gradient từng lớp, Grad-CAM, và cả DDP (nó gắn hook vào `AccumulateGrad` để biết gradient nào đã xong và gửi đi theo từng nhóm).
 
 Hook chỉ chạy khi gọi `model(x)`, không chạy khi gọi thẳng `model.forward(x)`. Đó là lý do luôn nên gọi kiểu thứ nhất.
 
@@ -148,7 +148,7 @@ Viết xong thì luôn chạy `gradcheck` với float64.
 
 ## 4. Gradient checkpointing
 
-Bài A2 nói bộ nhớ huấn luyện nằm chủ yếu ở activation phải giữ. Ý tưởng: **đừng giữ, cần thì tính lại**.
+Bài A2 nói khi batch lớn, phần lớn bộ nhớ huấn luyện nằm ở activation phải giữ. Ý tưởng: **đừng giữ, cần thì tính lại**.
 
 Mạng 100 lớp. Bình thường giữ activation của cả 100 lớp. Bây giờ chia thành 10 đoạn, mỗi đoạn 10 lớp:
 
@@ -243,7 +243,9 @@ gradient bằng nhau: True
 
 101 gồm input `x` và 100 output của ReLU. 11 gồm input của 10 đoạn, cộng với output cuối mà `square()` trong loss giữ lại. Khi backward chạy tới một đoạn, đoạn đó tạm giữ thêm activation của 10 lớp bên trong, như đã tính ở trên.
 
-Bản thật là `torch.utils.checkpoint.checkpoint(f, x, use_reentrant=False)`. Nó còn lo hai việc mà bản trên bỏ qua: **khôi phục trạng thái ngẫu nhiên**, để Dropout lần chạy lại cho đúng mask cũ, và autocast. Với `use_reentrant=False`, nó dùng `saved_tensors_hooks` thay vì gọi `backward` lồng bên trong.
+Bản này cần input có `requires_grad=True`. Nếu không, output cũng không nối vào đồ thị, và tham số trong khối không nhận gradient.
+
+Bản thật là `torch.utils.checkpoint.checkpoint(f, x, use_reentrant=False)`. Nó không cần điều kiện đó, và còn lo hai việc mà bản trên bỏ qua: **khôi phục trạng thái ngẫu nhiên**, để Dropout lần chạy lại cho đúng mask cũ, và autocast. Với `use_reentrant=False`, nó dùng `saved_tensors_hooks` thay vì gọi `backward` lồng bên trong.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Hook cho phép xem hoặc sửa activation và gradient mà không đổi code mô hình.
@@ -298,7 +300,9 @@ Bản thật là `torch.utils.checkpoint.checkpoint(f, x, use_reentrant=False)`.
     print(x.grad)  # tensor([-0.5000, -0.5000])
     ```
 
-3. **(Khó)** Đặt `nn.Dropout(0.5)` vào giữa các `block` rồi dùng `Checkpoint` ở mục 4. Gradient có còn đúng không? Sửa thế nào?
+3. **(Khó)** Đặt `nn.Dropout(0.5)` vào **bên trong** mỗi `block` rồi dùng `Checkpoint` ở mục 4. Gradient có còn đúng không? Sửa thế nào?
 
 ??? success "Lời giải"
     Không. Lần chạy lại rút mask khác, nên gradient được tính cho một hàm khác với hàm đã cho ra loss. Sửa: trong `forward` lưu `torch.get_rng_state()`, trong `backward` bọc phần chạy lại bằng `torch.random.fork_rng()` và gọi `torch.set_rng_state(...)` với trạng thái đã lưu. Trên GPU phải lưu thêm trạng thái của GPU.
+
+    Đặt Dropout **giữa** hai block, ngoài `Checkpoint`, thì không sao, vì nó không bị chạy lại.

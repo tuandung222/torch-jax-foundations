@@ -87,7 +87,7 @@ for x, y in valid_loader:
     1. `self.layers` là list thường: ba lớp đó không được huấn luyện, không được lưu. Dùng `nn.ModuleList`.
     2. Softmax trong mô hình cộng với softmax trong `cross_entropy`.
     3. Thiếu `optimizer.zero_grad()`: gradient cộng dồn qua mọi bước.
-    4. `total += loss` giữ đồ thị của mọi bước. Dùng `loss.item()` hoặc `loss.detach()`.
+    4. `total += loss` giữ các nút đồ thị của mọi bước. Activation đã được trả sau `backward()`, nên rò rỉ chậm. Dùng `loss.item()` hoặc `loss.detach()`.
     5. Vòng đánh giá thiếu `no_grad()`. Thiếu `model.eval()` là thói quen xấu, dù mạng này chưa có Dropout hay BatchNorm.
     6. `argmax(dim=0)` lấy theo trục batch. Phải là `dim=-1`.
 

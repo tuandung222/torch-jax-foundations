@@ -183,7 +183,7 @@ print(
 trung bình bằng gradient của batch: True
 ```
 
-Có vài giới hạn: phép in-place và phép ngẫu nhiên trong `vmap` cần khai báo thêm (`randomness="different"`), và BatchNorm không dùng được, vì nó trộn các mẫu trong batch với nhau nên "gradient của một mẫu" không còn nghĩa.
+Có vài giới hạn. Phép ngẫu nhiên trong `vmap` cần khai báo thêm (`randomness="different"`). Ghi in-place một giá trị có batch vào tensor không có batch thì báo lỗi. BatchNorm không dùng được, vì nó trộn các mẫu trong batch với nhau nên "gradient của một mẫu" không còn nghĩa.
 
 ## 6. Hiểu sai thường gặp
 
@@ -195,7 +195,7 @@ Có vài giới hạn: phép in-place và phép ngẫu nhiên trong `vmap` cần
 ## 7. Câu hỏi phỏng vấn
 
 ??? question "Lấy gradient từng mẫu trong PyTorch mà không dùng `vmap` thì có cách nào?"
-    Với lớp tuyến tính, gradient của trọng số là $\sum_i x_i\bar y_i^\top$. PyTorch đã có sẵn $x_i$ và $\bar y_i$, chỉ là cộng mất. Dùng forward hook lấy $x$, backward hook lấy $\bar y$, rồi `einsum("bi,bo->boi", x, y_bar)`. Thư viện Opacus làm theo hướng này. Cách này nhanh nhưng phải viết riêng cho từng loại lớp. Chỉ cần **chuẩn** của gradient từng mẫu thì còn rẻ hơn: với lớp tuyến tính, $\lVert x_i\bar y_i^\top\rVert=\lVert x_i\rVert\,\lVert\bar y_i\rVert$.
+    Với lớp tuyến tính, gradient của trọng số là $\sum_i x_i\bar y_i^\top$. PyTorch đã có sẵn $x_i$ và $\bar y_i$, chỉ là cộng mất. Dùng forward hook lấy $x$, backward hook lấy $\bar y$, rồi `einsum("bi,bo->boi", x, y_bar)` (nếu loss lấy trung bình theo batch thì nhân lại với $B$). Thư viện Opacus làm theo hướng này. Cách này nhanh nhưng phải viết riêng cho từng loại lớp. Chỉ cần **chuẩn** của gradient từng mẫu thì còn rẻ hơn: với lớp tuyến tính, $\lVert x_i\bar y_i^\top\rVert=\lVert x_i\rVert\,\lVert\bar y_i\rVert$.
 
 ??? question "Ước lượng trị riêng lớn nhất của Hessian cho mạng 10 triệu tham số thế nào?"
     Power iteration với `hvp`: bắt đầu từ $v$ ngẫu nhiên, lặp $v\leftarrow Hv/\lVert Hv\rVert$. Mỗi bước tốn vài lần một gradient và không cần lưu $H$. Nó hội tụ về trị riêng có giá trị tuyệt đối lớn nhất.

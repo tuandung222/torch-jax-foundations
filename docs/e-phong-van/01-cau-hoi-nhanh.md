@@ -19,7 +19,7 @@
     Chỉ đổi chỗ hai stride, không đụng tới dữ liệu. [B1](../b-torch/01-tensor.md)
 
 ??? question "4. Khi nào tensor không liền mạch? Có hại gì?"
-    Sau `transpose`, `permute`, `expand`, cắt lát theo cột. `view` không dùng được, và đọc theo hàng phải nhảy xa nên chậm hơn. `contiguous()` chép lại cho liền. [B1](../b-torch/01-tensor.md)
+    Sau `transpose`, `permute`, `expand`, cắt lát theo cột. `view` thường báo lỗi, và đọc theo hàng phải nhảy xa nên chậm hơn. `contiguous()` chép lại cho liền. [B1](../b-torch/01-tensor.md)
 
 ??? question "5. Quy tắc broadcasting?"
     So shape từ **phải** sang. Mỗi cặp trục phải bằng nhau, hoặc một bên bằng 1, hoặc không có. Trục cỡ 1 được kéo ra. Ví dụ `(3, 1)` với `(4,)` ra `(3, 4)`. [A3](../a-dao-ham/03-tu-viet-autograd.md)
@@ -60,7 +60,7 @@
     ReLU giữ lại output `y`, phép nhân với hằng số thì không giữ `y`. [B3](../b-torch/03-in-place.md)
 
 ??? question "17. `no_grad` và `inference_mode`?"
-    Cả hai không ghi đồ thị. `inference_mode` bỏ thêm version counter và theo dõi view nên nhanh hơn, đổi lại tensor sinh ra không dùng lại được trong phép tính cần gradient. [B3](../b-torch/03-in-place.md)
+    Cả hai không ghi đồ thị. `inference_mode` bỏ thêm version counter và theo dõi view nên nhanh hơn, đổi lại autograd không giữ được tensor sinh ra ở đó cho backward: `b * w` báo lỗi, `b + w` vẫn chạy. [B3](../b-torch/03-in-place.md)
 
 ??? question "18. `CopySlices` là gì?"
     Nút PyTorch đặt vào lịch sử của tensor gốc khi một view của nó bị sửa in-place. [B3](../b-torch/03-in-place.md)
@@ -135,7 +135,7 @@
     Shape biết lúc trace, giá trị thì không. [C2](../c-jax/02-trace-jaxpr.md)
 
 ??? question "40. Khi nào `jit` biên dịch lại?"
-    Khi shape, kiểu số, cấu trúc pytree, giá trị static, hoặc chính hàm được truyền vào thay đổi. [C3](../c-jax/03-jit.md)
+    Khi shape, kiểu số, cấu trúc pytree, giá trị static, hoặc chính hàm được truyền vào thay đổi. Ít gặp hơn: số Python đổi thành mảng (`weak_type`), hoặc mảng được chia lên thiết bị theo cách khác. [C3](../c-jax/03-jit.md)
 
 ??? question "41. `static_argnums` dùng khi nào?"
     Khi cần giá trị lúc trace: trong `range`, `if`, làm shape. Chỉ nên dùng cho thứ ít thay đổi và hash được. [C3](../c-jax/03-jit.md)
@@ -179,7 +179,7 @@
     Xác định forward hay backward, từ bước đầu hay sau một lúc. Rồi `set_detect_anomaly` hoặc `jax_debug_nans` để tìm đúng phép. [D2](../d-so-sanh/02-tim-loi.md)
 
 ??? question "54. Bộ nhớ GPU tăng dần qua từng bước. Nghi gì?"
-    Có tensor còn nối với đồ thị cũ, thường là cộng dồn `loss` thay vì `loss.item()`. [B2](../b-torch/02-do-thi-autograd.md)
+    Có tensor còn nối với đồ thị cũ. Tăng nhanh thì thường là gom output hoặc `loss` chưa qua backward, như vòng đánh giá quên `no_grad()`. Tăng rất chậm thì có thể là cộng dồn `loss` thay vì `loss.item()`. [B2](../b-torch/02-do-thi-autograd.md)
 
 ??? question "55. Trước khi chạy huấn luyện dài thì thử gì?"
     Loss lúc đầu gần $\ln C$. Học thuộc một batch. Sửa một input và xem output nào đổi. [D2](../d-so-sanh/02-tim-loi.md)

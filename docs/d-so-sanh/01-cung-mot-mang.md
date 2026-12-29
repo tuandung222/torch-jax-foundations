@@ -72,7 +72,7 @@ print(y.shape, "| token 0..2 không đổi:", torch.allclose(y[:, :3], layer(cha
 torch.Size([3, 5, 8]) | token 0..2 không đổi: True
 ```
 
-Dòng kiểm tra cuối là thói quen nên có: sửa tương lai, xem quá khứ có đổi không. Nó bắt được gần như mọi lỗi mask. Khi phỏng vấn, viết xong rồi tự kiểm tra như vậy cũng cho thấy cách làm việc cẩn thận.
+Dòng kiểm tra cuối là thói quen nên có: sửa tương lai, xem quá khứ có đổi không. Nó bắt được mọi trường hợp nhìn thấy tương lai, nhưng không bắt được mask che quá tay (che luôn token hiện tại hoặc quá khứ), nên vẫn cần so với hàm có sẵn. Khi phỏng vấn, viết xong rồi tự kiểm tra như vậy cũng cho thấy cách làm việc cẩn thận.
 
 Trong code thật, ba dòng `scores`, `weights`, nhân `v` thay bằng `F.scaled_dot_product_attention(q, k, v, is_causal=True)`, có bản FlashAttention đỡ tốn bộ nhớ.
 

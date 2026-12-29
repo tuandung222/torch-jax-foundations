@@ -32,7 +32,7 @@ Nếu biết trước cả ba phép, có thể sinh ra **một** kernel đi qua 
 
 **Chặng 2. AOTAutograd: tạo sẵn đồ thị backward.** Nó chạy thử cả forward lẫn backward với tensor giả, được một đồ thị chung, rồi cắt làm hai. Chỗ cắt quyết định giá trị nào được giữ lại.
 
-**Chặng 3. Tách nhỏ phép tính** (*decomposition*). Hàng nghìn phép của PyTorch được viết lại theo một tập nhỏ hơn nhiều, để chặng sau đỡ phải lo từng phép.
+**Chặng 3. Tách nhỏ phép tính** (*decomposition*). Hàng nghìn phép của PyTorch được viết lại theo một tập nhỏ hơn nhiều, để chặng sau đỡ phải lo từng phép. Thật ra việc này diễn ra ngay trong lúc AOTAutograd chạy thử, trước khi cắt đồ thị. Tách thành một chặng riêng chỉ để dễ hiểu.
 
 **Chặng 4. TorchInductor: sinh code.** Nó gộp phép tính lại rồi viết ra kernel: bằng Triton cho GPU (một ngôn ngữ giống Python để viết code chạy trên GPU), bằng C++ cho CPU.
 
@@ -168,7 +168,7 @@ print("đổi kiểu số:", len(graphs))
 đổi kiểu số: 4
 ```
 
-Đáp án câu dự đoán thứ hai: sang 4 thì **có**, sang 5 thì **không**. Lần đầu, Dynamo giả định cỡ là hằng số 3. Khi thấy cỡ thay đổi, nó biên dịch lại một bản coi cỡ đó là **biến** (*dynamic shape*), dùng được cho mọi cỡ sau. Đổi số chiều hay kiểu số thì vẫn cần bản mới.
+Đáp án câu dự đoán thứ hai: sang 4 thì **có**, sang 5 thì **không**. Lần đầu, Dynamo giả định cỡ là hằng số 3. Khi thấy cỡ thay đổi, nó biên dịch lại một bản coi cỡ đó là **biến** (*dynamic shape*), dùng được cho mọi cỡ từ 2 trở lên. Cỡ 0 và 1 được biên dịch riêng, vì cỡ 1 còn liên quan tới broadcasting và cỡ 0 là tensor rỗng. Đổi số chiều hay kiểu số thì vẫn cần bản mới.
 
 Biên dịch lại quá nhiều lần (mặc định 8 lần cho một chỗ) thì Dynamo bỏ cuộc và chạy eager. Xem lý do bằng `TORCH_LOGS="recompiles"`. Biết trước cỡ nào sẽ thay đổi thì khai báo bằng `torch.compile(dynamic=True)` hoặc `mark_dynamic`.
 
@@ -235,7 +235,7 @@ Vì có cả hai đồ thị ngay từ đầu nên gọi là *ahead-of-time*: ba
 | Lấy đồ thị bằng | đọc bytecode | đọc bytecode hoặc chạy thử với tensor giả | chạy thử hàm với vật thế chỗ |
 | Gặp `if` trên giá trị | ngắt đồ thị, vẫn chạy | báo lỗi | báo lỗi |
 | Shape đổi | biên dịch lại, rồi chuyển sang shape động | phải khai báo trước | biên dịch lại cho **mỗi** shape |
-| Side effect trong hàm | giữ đúng như Python | không được phép | chỉ xảy ra lúc chạy thử |
+| Side effect trong hàm | giữ đúng như Python | chỉ xảy ra lúc export, có khi kèm cảnh báo | chỉ xảy ra lúc chạy thử |
 | Dùng để | tăng tốc code có sẵn | mang mô hình ra khỏi Python | cách viết mặc định của JAX |
 
 (*Side effect* là việc hàm làm ngoài chuyện trả kết quả: in ra màn hình, sửa biến bên ngoài, ghi file.)
@@ -252,13 +252,13 @@ Sự khác nhau nằm ở mục tiêu. `torch.compile` phải chạy đúng vớ
 ## 8. Câu hỏi phỏng vấn
 
 ??? question "`torch.compile` khác `torch.jit.script` và `torch.jit.trace` thế nào?"
-    `trace` chạy thử một lần và ghi lại phép tính, nên `if` bị đóng cứng theo nhánh của lần đó, **sai âm thầm** với input khác. `script` dịch mã nguồn, nhưng chỉ hiểu một phần nhỏ của Python nên hay phải viết lại code. Dynamo đọc bytecode, có guard để không sai, và có graph break để không bắt viết lại. TorchScript hiện không còn được phát triển tiếp.
+    `trace` chạy thử một lần và ghi lại phép tính, nên `if` bị đóng cứng theo nhánh của lần đó, cho kết quả **sai** với input khác mà chỉ in một `TracerWarning` lúc trace. `script` dịch mã nguồn, nhưng chỉ hiểu một phần nhỏ của Python nên hay phải viết lại code. Dynamo đọc bytecode, có guard để không sai, và có graph break để không bắt viết lại. Cả hai thuộc TorchScript, nay đã lỗi thời: ở bản 2.16, `torch.jit.script` và `torch.jit.trace` không còn trong API công khai. Thay vào đó dùng `torch.compile` để tăng tốc và `torch.export` để mang mô hình đi nơi khác.
 
 ??? question "Mô hình compile xong chạy chậm dần theo thời gian. Đoán nguyên nhân."
     Nghĩ tới biên dịch lại: có thứ gì đó đổi sau mỗi bước và làm guard sai, như shape, kiểu số, hay một giá trị Python. Bật `TORCH_LOGS="recompiles"` để xem đúng guard nào sai. Tùy kết quả mà padding về vài mức cố định, khai báo `dynamic=True`, hoặc truyền giá trị đó vào dưới dạng tensor. Nếu không thấy biên dịch lại thì nghĩ tới rò rỉ đồ thị (bài B2).
 
 ??? question "Đặt `torch.compile` trước hay sau DDP?"
-    Cách thường dùng là compile mô hình rồi bọc bằng DDP: `DDP(torch.compile(model))`, hoặc compile từng khối bên trong với `model.compile()`. DDP là cách huấn luyện nhiều GPU ở bài [D4](../d-so-sanh/04-nhieu-gpu.md). PyTorch có phần `DDPOptimizer` cố ý cắt đồ thị theo các nhóm gradient, để việc gửi gradient vẫn xen được với backward. Nên kiểm tra tài liệu của đúng phiên bản đang dùng.
+    DDP là cách huấn luyện nhiều GPU ở bài [D4](../d-so-sanh/04-nhieu-gpu.md). Tài liệu PyTorch khuyên bọc DDP trước rồi mới compile: `torch.compile(DDP(model))`. PyTorch có phần `DDPOptimizer` cố ý cắt đồ thị theo các nhóm gradient, để việc gửi gradient vẫn xen được với backward. Nên kiểm tra tài liệu của đúng phiên bản đang dùng.
 
 ## 9. Bài tập
 

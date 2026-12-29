@@ -113,7 +113,7 @@ Mạng 100 lớp thì phải giữ activation của 100 lớp. Khi suy luận, c
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. JVP hỏi "input nhích thì output nhích thế nào". VJP hỏi "output này phụ thuộc mỗi input ra sao". Thư viện chỉ tính hai thứ này, không tính cả Jacobian.
     2. Một loss và nhiều tham số thì dùng reverse mode: một lượt cho mọi gradient, tốn khoảng vài lần forward.
-    3. Reverse mode phải giữ giá trị trung gian. Bộ nhớ huấn luyện chủ yếu nằm ở đó.
+    3. Reverse mode phải giữ giá trị trung gian. Với batch lớn, phần lớn bộ nhớ huấn luyện nằm ở đó.
 
 **Lần đọc đầu có thể dừng ở đây**, rồi sang bài [A3](03-tu-viet-autograd.md).
 
