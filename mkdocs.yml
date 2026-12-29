@@ -1,0 +1,76 @@
+site_name: PyTorch và JAX từ bên trong
+site_description: Đồ thị tính toán, autograd, trace, jit. Ôn phỏng vấn bằng cách tự viết lại hai engine nhỏ
+site_url: !ENV [SITE_URL, ""]
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  language: vi
+  icon:
+    logo: material/graph-outline
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: teal
+      toggle: {icon: material/weather-night, name: Chuyển sang giao diện tối}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: teal
+      toggle: {icon: material/weather-sunny, name: Chuyển sang giao diện sáng}
+  features: [navigation.instant, navigation.tracking, navigation.sections, navigation.indexes, navigation.top, navigation.footer, toc.follow, content.code.copy, search.highlight]
+
+extra_css: [stylesheets/extra.css]
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.details
+  - pymdownx.arithmatex: {generic: true}
+  - pymdownx.highlight: {anchor_linenums: true}
+  - pymdownx.superfences
+  - pymdownx.snippets: {base_path: [!relative $config_dir], check_paths: true}
+
+validation:
+  links: {anchors: warn}
+
+nav:
+  - Bắt đầu: index.md
+  - A. Đạo hàm và đồ thị:
+      - A1. Đồ thị tính toán: a-dao-ham/01-do-thi.md
+      - A2. Forward và reverse mode: a-dao-ham/02-forward-reverse.md
+      - A3. Tự viết autograd: a-dao-ham/03-tu-viet-autograd.md
+      - A4. Gradient hay bị hỏi: a-dao-ham/04-vjp-hay-gap.md
+  - B. PyTorch từ bên trong:
+      - B1. Tensor, stride, view: b-torch/01-tensor.md
+      - B2. Đồ thị của autograd: b-torch/02-do-thi-autograd.md
+      - B3. In-place, detach, no_grad: b-torch/03-in-place.md
+      - B4. Hook, checkpointing: b-torch/04-hook-custom.md
+      - B5. Vòng huấn luyện: b-torch/05-vong-huan-luyen.md
+      - B6. Đường đi của một phép tính: b-torch/06-duong-di-cua-mot-op.md
+      - B7. torch.compile: b-torch/07-torch-compile.md
+  - C. JAX từ bên trong:
+      - C1. Hàm thuần, pytree, key: c-jax/01-ham-thuan.md
+      - C2. Trace và jaxpr: c-jax/02-trace-jaxpr.md
+      - C3. jit và XLA: c-jax/03-jit.md
+      - C4. Tự viết JAX thu nhỏ: c-jax/04-tu-viet-jax.md
+      - C5. grad bên trong: c-jax/05-grad.md
+      - C6. Ghép các phép biến đổi: c-jax/06-ghep-bien-doi.md
+      - C7. Vòng huấn luyện và sharding: c-jax/07-huan-luyen.md
+  - D. So sánh và tình huống:
+      - D1. Attention ở hai thư viện: d-so-sanh/01-cung-mot-mang.md
+      - D2. Tìm lỗi: d-so-sanh/02-tim-loi.md
+      - D3. Tốc độ và bộ nhớ: d-so-sanh/03-toc-do-bo-nho.md
+      - D4. Nhiều GPU: d-so-sanh/04-nhieu-gpu.md
+  - E. Phỏng vấn:
+      - E1. Câu hỏi nhanh: e-phong-van/01-cau-hoi-nhanh.md
+      - E2. Bài code trực tiếp: e-phong-van/02-bai-code.md
+      - E3. Phỏng vấn thử: e-phong-van/03-phong-van-thu.md
