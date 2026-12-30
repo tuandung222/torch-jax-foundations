@@ -23,7 +23,7 @@ $$
 
 Cách này đúng, và không cần biết công thức đạo hàm nào. Vấn đề là mỗi lần tính lại chỉ cho gradient của **một** biến. Mạng có 7 tỉ tham số thì phải chạy mạng 7 tỉ lần cho một bước cập nhật.
 
-Cần một cách cho **mọi** gradient chỉ sau một lượt đi.
+Cần một cách tính được **mọi** gradient chỉ trong một lượt.
 
 ## 2. Chia phép tính thành các bước nhỏ
 
@@ -59,8 +59,10 @@ Khi $a$ nhích, cả hai ảnh hưởng xảy ra cùng lúc, nên $d$ nhích t�
     Gradient của output theo một nút bằng tổng qua mọi đường đi từ nút đó tới output, mỗi đường đóng góp tích các đạo hàm cục bộ dọc đường:
 
     $$
-    \frac{\partial d}{\partial a}=\sum_{\text{đường }a\to d}\;\prod_{\text{cạnh trên đường}}(\text{đạo hàm cục bộ}).
+    \frac{\partial d}{\partial a}=\sum_{P}\;\prod_{e\in P}g_e .
     $$
+
+    $P$ là một đường đi từ $a$ tới $d$, $e$ là một cạnh (mũi tên) trên đường đó, $g_e$ là đạo hàm cục bộ của cạnh $e$. Ở ví dụ trên có hai đường: đường qua $c$ cho tích $3\times1$, đường đi thẳng cho $1$, cộng lại được $4$.
 
 Câu dự đoán thứ hai vì vậy có đáp án là **tổng**. Không phải vì ai đó quy ước như thế, mà vì hai ảnh hưởng cùng xảy ra.
 
@@ -93,13 +95,15 @@ print("gradient", grad[0], "| số đường", 2**30, "| số cạnh đã đi", 
 gradient 1073741824.0 | số đường 1073741824 | số cạnh đã đi 60
 ```
 
+Phần chính là dòng `grad[source] = ...`: lấy gradient của `target` nhân với đạo hàm cục bộ trên cạnh, rồi cộng thêm vào phần `source` đã gom được.
+
 Hơn một tỉ đường, nhưng chỉ đi qua 60 cạnh. Đây là **reverse-mode automatic differentiation**, còn gọi là backpropagation. Toàn bộ `loss.backward()` là vòng lặp ba dòng ở trên, cộng thêm phần quản lý.
 
-Để ý: đáp số không phải là gần đúng như cách nhích ở mục 1. Mỗi bước dùng công thức đạo hàm đúng, nên sai số chỉ là sai số làm tròn của máy.
+Đáp số ở đây không phải là số gần đúng như cách nhích ở mục 1. Mỗi bước dùng công thức đạo hàm đúng, nên sai số chỉ là sai số làm tròn của máy.
 
 ## 5. Thứ tự đi: phải đợi đủ
 
-Vòng lặp trên ngầm dùng một điều: khi xử lý một nút, **mọi** gradient gửi tới nút đó đã có mặt. Nếu không thì sao?
+Vòng lặp trên chỉ đúng nhờ một điều kiện: khi xử lý một nút, **mọi** gradient gửi tới nút đó đã có mặt. Nếu thiếu thì sao?
 
 Lấy $x=2$, $a=3x=6$, $y=a\times a+a=42$. Gradient đúng là $\frac{dy}{da}=2a+1=13$, rồi $\frac{dy}{dx}=13\times3=39$.
 
@@ -110,8 +114,8 @@ Nút $a$ nhận gradient từ hai nơi: phép nhân gửi $12$, phép cộng g�
 
 Cách đúng là đợi. Có hai kiểu làm:
 
-- **Sắp xếp trước** (*topological order*): xếp các nút sao cho mọi nút đứng sau những nút dùng nó. JAX có sẵn thứ tự này vì jaxpr là danh sách các dòng đã xếp theo thứ tự tính.
-- **Đếm số nơi còn nợ:** với mỗi nút, đếm trước có bao nhiêu nơi sẽ gửi gradient về. Mỗi lần nhận thì trừ một, về 0 thì nút sẵn sàng. PyTorch làm cách này.
+- **Sắp xếp trước** (*topological order*): xếp các nút thành một hàng, sao cho nút nào cũng đứng sau mọi nơi dùng nó, rồi xử lý lần lượt. JAX có sẵn thứ tự này: jaxpr ghi các phép theo thứ tự tính, nên chỉ cần đọc từ dưới lên.
+- **Đếm số gradient còn thiếu:** với mỗi nút, đếm trước có bao nhiêu nơi sẽ gửi gradient về. Mỗi lần nhận thì trừ một, về 0 thì nút đã đủ và được xử lý. PyTorch làm cách này.
 
 ## 6. Đồ thị được dựng lúc nào
 
@@ -132,7 +136,7 @@ Ngày nay ranh giới mờ đi: `torch.compile` lấy đồ thị tĩnh từ cod
 !!! warning "Các phát biểu cần sửa"
     - **"Autograd là tính đạo hàm bằng sai phân."** Sai phân cho kết quả gần đúng và cần một lần chạy cho mỗi biến. Autograd dùng công thức đúng của từng phép.
     - **"Autograd là đạo hàm ký hiệu như Wolfram Alpha."** Nó không tạo ra một biểu thức. Nó tính ra **con số** của đạo hàm tại điểm đang xét.
-    - **"Đồ thị động chậm vì phải dựng lại mỗi lần."** Việc ghi thêm nút rất rẻ so với một phép nhân ma trận lớn. Cái mất nhiều hơn là cơ hội tối ưu cả chương trình.
+    - **"Đồ thị động chậm vì phải dựng lại mỗi lần."** Việc ghi thêm nút rất rẻ so với một phép nhân ma trận lớn. Điểm yếu đáng kể hơn là thư viện không thấy trước cả chương trình để tối ưu.
 
 ## 8. Câu hỏi phỏng vấn
 
@@ -152,7 +156,7 @@ Ngày nay ranh giới mờ đi: `torch.compile` lấy đồ thị tĩnh từ cod
 ??? success "Lời giải"
     $u=2$, $v=4$, $y=8$. Đạo hàm cục bộ: $\partial u/\partial x=2$, $\partial v/\partial u=2u=4$, $\partial y/\partial u=v=4$, $\partial y/\partial v=u=2$. Hai đường: $x\to u\to y$ cho $2\times4=8$; $x\to u\to v\to y$ cho $2\times4\times2=16$. Tổng $24$. Đi ngược: $y$ gửi $4$ cho $u$ và $2$ cho $v$; $v$ gửi $2\times4=8$ cho $u$; $u$ có đủ $12$, gửi $12\times2=24$ cho $x$. Kiểm tra: $y=8x^3$, đạo hàm $24$.
 
-2. **(Trung bình)** Sửa hàm `gradient` để nó cũng chạy đúng khi `edges` **không** được xếp theo thứ tự tính. Gợi ý: đếm số nơi còn nợ.
+2. **(Trung bình)** Sửa hàm `gradient` để nó cũng chạy đúng khi `edges` **không** được xếp theo thứ tự tính. Gợi ý: đếm số gradient còn thiếu.
 
 ??? success "Lời giải"
     Đếm số cạnh đi ra khỏi mỗi nút (mỗi cạnh như vậy sẽ mang về một gradient). Bắt đầu từ output. Mỗi khi xử lý một nút, gửi gradient cho các nút trước nó và trừ số đếm; nút nào về 0 thì cho vào hàng đợi.

@@ -82,3 +82,15 @@ def test_quy_uoc_van_phong():
         assert not re.search(r"^#+ .*\$", text, re.M), f"{page.name}: mục lục không hiện công thức"
         found = re.search(AVOID, text, re.I)
         assert not found, f"{page.name}: '{found and found.group()}'"
+
+
+def test_cong_thuc_khong_mat_ky_tu_khi_chuyen_trang():
+    """MathJax chỉ tạo CSS cho ký tự nó đã gặp, navigation.instant làm CSS đó không cập nhật."""
+    features = re.search(r"^  features: \[(.+)\]$", (ROOT / "mkdocs.yml").read_text(), re.M)[1]
+    assert "navigation.instant" not in features
+
+
+def test_khong_dat_chu_co_dau_o_chi_so():
+    """MathJax chừa sai khoảng trống cho chữ có dấu ở cỡ nhỏ (chỉ số trên, chỉ số dưới)."""
+    script = re.compile(r"[_^]\{[^}]*\\text\{[^}]*[À-ỹ]")
+    assert [page.name for page in PAGES if script.search(page.read_text())] == []

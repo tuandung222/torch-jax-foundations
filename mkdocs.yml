@@ -1,5 +1,5 @@
 site_name: PyTorch và JAX từ bên trong
-site_description: Đồ thị tính toán, autograd, trace, jit. Ôn phỏng vấn bằng cách tự viết lại hai engine nhỏ
+site_description: Đồ thị tính toán, autograd, trace, jit. Ôn phỏng vấn bằng cách tự viết lại hai thư viện thu nhỏ
 site_url: !ENV [SITE_URL, ""]
 docs_dir: docs
 strict: true
@@ -20,7 +20,8 @@ theme:
       primary: indigo
       accent: teal
       toggle: {icon: material/weather-sunny, name: Chuyển sang giao diện sáng}
-  features: [navigation.instant, navigation.tracking, navigation.sections, navigation.indexes, navigation.top, navigation.footer, toc.follow, content.code.copy, search.highlight]
+  # Đừng bật navigation.instant: chuyển trang kiểu đó làm MathJax thiếu CSS, công thức mất ký tự.
+  features: [navigation.tracking, navigation.sections, navigation.indexes, navigation.top, navigation.footer, toc.follow, content.code.copy, search.highlight]
 
 extra_css: [stylesheets/extra.css]
 extra_javascript:

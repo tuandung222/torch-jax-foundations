@@ -9,11 +9,9 @@ function markWideMath() {
 }
 window.MathJax = {
   tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]], processEscapes: true, processEnvironments: true },
+  chtml: { mtextInheritFont: true }, // chữ tiếng Việt trong \text{} dùng font của trang, không lẫn hai font
   options: { ignoreHtmlClass: ".*|", processHtmlClass: "arithmatex" },
   startup: { pageReady: () => MathJax.startup.defaultPageReady().then(markWideMath) }
 };
-document$.subscribe(() => {
-  if (window.MathJax.typesetPromise) { MathJax.typesetPromise().then(markWideMath); }
-});
 window.addEventListener("resize", markWideMath);
 document.addEventListener("toggle", markWideMath, true); // khi mở một phần gập lại
