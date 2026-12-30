@@ -3,9 +3,9 @@
 !!! abstract "Repo này để làm gì"
     Ôn PyTorch và JAX cho phỏng vấn bằng cách **tìm hiểu cơ chế bên trong**: đồ thị tính toán được dựng thế nào, gradient chạy ngược ra sao, `jit` thật ra làm gì. Hiểu cơ chế rồi thì phần lớn câu hỏi phỏng vấn tự trả lời được, không cần học thuộc.
 
-    Hai engine nhỏ được viết từ đầu bằng numpy, đọc hết được trong một buổi:
+    Repo có hai thư viện thu nhỏ, viết từ đầu bằng numpy, đọc hết được trong một buổi:
 
-    - `src/mini/tape.py`: autograd kiểu PyTorch, khoảng 300 dòng.
+    - `src/mini/tape.py`: autograd (phần tính gradient tự động) kiểu PyTorch, khoảng 300 dòng.
     - `src/mini/trace.py`: JAX thu nhỏ, có `jvp`, `vmap`, `jit`, `grad`, khoảng 500 dòng.
 
 ## 1. Bắt đầu từ một phép tính nhỏ
@@ -43,12 +43,12 @@ print(f(2.0, 3.0), jax.grad(f)(2.0, 3.0), jax.grad(f, argnums=1)(2.0, 3.0))
 8.0 4.0 2.0
 ```
 
-Cùng đáp số, nhưng hai cách viết đã lộ ra hai cách nghĩ:
+Cùng đáp số, nhưng cách viết khác nhau, vì hai thư viện được thiết kế khác nhau:
 
 | | PyTorch | JAX |
 |---|---|---|
 | Gradient gắn với | một **tensor**: `d.backward()`, kết quả nằm trong `a.grad` | một **hàm**: `jax.grad(f)` trả về hàm mới |
-| Đồ thị được dựng | trong lúc phép tính chạy | khi JAX chạy thử hàm `f` với một vật thế chỗ cho số |
+| Đồ thị được dựng | trong lúc phép tính chạy | khi JAX gọi hàm `f` với một input đặc biệt, có khả năng ghi lại mọi phép tính áp lên nó |
 | Trạng thái | tensor nhớ gradient, optimizer sửa tham số tại chỗ | không có gì bị sửa, mọi thứ là input và output |
 
 Gần như mọi khác biệt giữa hai thư viện đều bắt nguồn từ bảng này.
@@ -96,7 +96,9 @@ print(jax.make_jaxpr(lambda a, b: a * b + a)(2.0, 3.0))
 { lambda ; a:f32[] b:f32[]. let c:f32[] = mul a b; d:f32[] = add c a in (d,) }
 ```
 
-Cũng là hai phép tính đó, nhưng ở dạng văn bản: nhân `a` với `b` được `c`, cộng `c` với `a` được `d`. Chữ `f32[]` nghĩa là một số kiểu float32. Các phép biến đổi của JAX (`grad`, `vmap`, `jit`) đều dựa trên việc theo dõi các phép tính này rồi **đổi cách làm chúng**.
+Đọc từ trái sang: trước `let` là các input, sau `let` là từng phép tính, sau `in` là output. Vậy đây vẫn là hai phép tính đó: nhân `a` với `b` được `c`, cộng `c` với `a` được `d`. Chữ `f32[]` nghĩa là một số kiểu float32.
+
+Khi đã biết hàm gồm những phép tính nào, JAX có thể **làm lại chúng theo cách khác**: `grad` tính thêm đạo hàm, `vmap` tính cho cả một batch, `jit` biên dịch cả chương trình cho chạy nhanh.
 
 ## 3. Đi theo đường nào
 
@@ -123,7 +125,7 @@ Nếu chỉ phỏng vấn về PyTorch thì bỏ phần C, nhưng nên đọc C2
 Lấy câu quen thuộc: *"`loss.backward()` làm gì?"*. Câu trả lời tốt có ba tầng, và nên dừng sau mỗi tầng để người hỏi chọn đi tiếp hay không.
 
 1. **Một câu.** Nó đi ngược đồ thị từ loss về các tham số, và cộng gradient vào `.grad` của từng tham số.
-2. **Cơ chế.** Mỗi tensor sinh ra từ phép tính đều có `grad_fn`, trỏ tới các nút trước nó. Engine đếm mỗi nút sẽ nhận gradient từ mấy nơi, và chỉ chạy một nút khi đã nhận đủ. Mỗi nút nhận gradient của output, dùng các giá trị đã lưu lúc forward, rồi trả gradient cho input.
+2. **Cơ chế.** Mỗi tensor sinh ra từ phép tính đều có `grad_fn`, trỏ tới các nút trước nó. Engine (phần của PyTorch lo việc đi ngược) đếm mỗi nút sẽ nhận gradient từ mấy nơi, và chỉ chạy một nút khi đã nhận đủ. Mỗi nút nhận gradient của output, dùng các giá trị đã lưu lúc forward, rồi trả gradient cho input.
 3. **Hệ quả thực tế.** Vì là cộng dồn nên phải `zero_grad()`. Vì phải lưu giá trị trung gian nên huấn luyện tốn bộ nhớ hơn suy luận. Các giá trị đó bị giải phóng sau khi chạy, nên gọi `backward()` lần hai thì báo lỗi.
 
 Tầng 1 thường không khó. Repo này tập trung vào tầng 2, vì có tầng 2 thì tầng 3 tự suy ra.

@@ -90,16 +90,16 @@ Bản tự viết đợi backward xong rồi mới gửi. Trong lúc gửi, GPU 
 Cách làm dùng đúng những gì đã học. Nhớ lại bài B2: gradient của một tham số xong khi nút `AccumulateGrad` của nó chạy, và nút này được ưu tiên cao nhất. DDP gắn hook vào nút đó:
 
 1. Lúc khởi tạo, chia tham số thành các nhóm (*bucket*) cỡ 25 MB, theo thứ tự **ngược** với thứ tự khai báo, vì lớp cuối có gradient trước. Nhóm đầu tiên nhỏ hơn, 1 MB, để việc gửi bắt đầu sớm. Sau bước đầu, DDP xếp lại các nhóm theo thứ tự gradient thật sự tới.
-2. Khi backward chạy, mỗi hook báo "tham số này xong rồi". Cả nhóm xong thì bắt đầu all-reduce cho nhóm đó, không đợi.
+2. Khi backward chạy, mỗi hook báo "tham số này xong rồi". Khi mọi tham số trong một nhóm đã xong, DDP bắt đầu all-reduce ngay cho nhóm đó, không đợi các nhóm khác.
 3. Backward đi tiếp các lớp trước trong lúc gradient của lớp sau đang được gửi.
-4. Cuối backward, DDP gọi `wait()` cho mọi nhóm. Với `gloo` thì CPU đợi thật. Với `nccl` thì chỉ hàng đợi của GPU phải đợi, CPU đi tiếp, nhưng `step()` vẫn dùng đúng gradient đã cộng.
+4. Cuối backward, DDP gọi `wait()` cho mọi nhóm, để `step()` không dùng gradient chưa cộng xong. Với `gloo`, CPU dừng lại đợi thật. Với `nccl`, CPU không dừng: nó cứ xếp các phép của `step()` vào hàng đợi của GPU (bài [B6](../b-torch/06-duong-di-cua-mot-op.md) mục 4), và GPU chỉ chạy các phép đó sau khi all-reduce xong. Vì vậy cả hai trường hợp đều dùng đúng gradient đã cộng.
 
 Từ đó giải thích được các hành vi hay làm người dùng bối rối:
 
 - **Tham số không được dùng thì lỗi.** Hook của nó không bao giờ chạy, nhóm không bao giờ đủ. `find_unused_parameters=True` làm DDP đi trước một lượt trên đồ thị để tìm những tham số đó, tốn thêm thời gian.
-- **Gradient accumulation nên dùng `no_sync()`** ở các phần không phải phần cuối, để khỏi all-reduce nhiều lần.
-- **`DistributedSampler` cần `set_epoch(epoch)`**, nếu không thì mọi epoch xáo dữ liệu giống nhau.
-- **Lưu mô hình chỉ ở rank 0**, vì mọi bản đều giống nhau. Nhưng đừng bao một phép collective trong `if rank == 0:`, các tiến trình khác sẽ đợi mãi.
+- **Gradient accumulation nên dùng `no_sync()`.** Bình thường, mỗi lần `backward()` kéo theo một lượt all-reduce. Chạy forward và backward của các phần đầu trong `with ddp.no_sync():` thì gradient chỉ cộng dồn trên từng GPU. Tới phần cuối mới all-reduce một lượt cho tất cả.
+- **`DistributedSampler` cần `set_epoch(epoch)`.** Đây là lớp đưa vào DataLoader để mỗi GPU nhận một phần dữ liệu khác nhau. Không gọi `set_epoch` ở đầu mỗi epoch thì epoch nào cũng xáo dữ liệu theo cùng một thứ tự.
+- **Lưu mô hình chỉ ở rank 0**, vì mọi bản đều giống nhau. Nhưng đừng đặt một phép collective bên trong `if rank == 0:`. Các tiến trình khác không gọi phép đó, nên rank 0 sẽ đợi mãi.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Trung bình gradient các GPU bằng gradient của batch gộp, khi mỗi GPU có số mẫu bằng nhau.
@@ -116,13 +116,13 @@ DDP để mỗi GPU giữ **đủ** mô hình. Với 7 tỉ tham số và Adam �
 
 | Cách | Chia cái gì | Mỗi GPU phải gửi | Hợp khi |
 |---|---|---|---|
-| **ZeRO / FSDP** | tham số, gradient, trạng thái Adam, chia đều cho các GPU | gom đủ tham số của từng lớp ngay trước khi dùng, xong thì bỏ | mặc định khi DDP không vừa |
+| **ZeRO / FSDP** | tham số, gradient, trạng thái Adam, chia đều cho các GPU | phần tham số mình giữ, để GPU nào cũng có đủ một lớp ngay trước khi tính lớp đó (tính xong thì bỏ), và gradient | lựa chọn đầu tiên khi DDP không vừa |
 | **Tensor parallelism** | từng ma trận trọng số, theo hàng hoặc cột | kết quả trung gian ở **mỗi** lớp | các GPU trong cùng một máy, nối nhanh |
 | **Pipeline parallelism** | các lớp: GPU 0 giữ lớp 1 đến 8, GPU 1 giữ lớp 9 đến 16... | activation ở ranh giới | mô hình rất sâu, nhiều máy |
 
 Nhẩm cho FSDP với 8 GPU: $112/8=14$ GB mỗi GPU, cộng với tham số đầy đủ của lớp đang tính và activation.
 
-**ZeRO có ba mức:** mức 1 chỉ chia trạng thái Adam, mức 2 chia thêm gradient, mức 3 chia cả tham số. FSDP tương đương mức 3.
+**ZeRO và FSDP là cùng một ý tưởng.** ZeRO là tên trong thư viện DeepSpeed. FSDP (*Fully Sharded Data Parallel*) là bản có sẵn trong PyTorch. ZeRO có ba mức: mức 1 chỉ chia trạng thái Adam, mức 2 chia thêm gradient, mức 3 chia cả tham số. FSDP tương đương mức 3.
 
 Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một máy, pipeline giữa các máy, và chia dữ liệu ở ngoài cùng.
 
@@ -131,7 +131,7 @@ Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một 
 ## 5. Hiểu sai thường gặp
 
 !!! warning "Các phát biểu cần sửa"
-    - **"Tăng số GPU thì giữ nguyên learning rate."** Batch tổng đã lớn lên, gradient ít nhiễu hơn. Hai cách thường thử là nhân learning rate theo tỉ lệ batch (hay dùng với SGD) hoặc theo căn của tỉ lệ (hay dùng với Adam), kèm warmup. Không có quy tắc đúng cho mọi trường hợp.
+    - **"Tăng số GPU thì giữ nguyên learning rate."** Batch tổng đã lớn lên, gradient ít nhiễu hơn, nên thường tăng learning rate được. Ví dụ từ 1 lên 4 GPU, batch tổng gấp 4. Với SGD hay thử nhân learning rate với 4, với Adam hay thử nhân với $\sqrt4=2$. Cả hai đi kèm warmup, tức cho learning rate tăng dần từ gần 0 trong những bước đầu. Không có quy tắc đúng cho mọi trường hợp.
     - **"DDP gửi trọng số qua lại mỗi bước."** Nó gửi gradient. Trọng số giống nhau vì bắt đầu giống nhau và được cập nhật giống nhau.
     - **"`DataParallel` là bản đơn giản của DDP."** `DataParallel` chạy một tiến trình nhiều luồng, chép mô hình ở mỗi bước, chậm hơn nhiều. Tài liệu PyTorch khuyên dùng DDP kể cả khi chỉ có một máy.
 
@@ -141,7 +141,7 @@ Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một 
     Đo riêng thời gian tính và thời gian trao đổi. Tạm tắt đồng bộ bằng `no_sync()`: nhanh hẳn lên thì nghẽn ở trao đổi, và xử lý bằng cách tăng batch mỗi GPU hoặc kiểm tra đường nối giữa các GPU. Nếu vẫn chậm thì có thể do đọc dữ liệu (8 tiến trình tranh một ổ đĩa và số nhân CPU), hoặc có một GPU chậm hơn khiến cả nhóm phải đợi.
 
 ??? question "Tính perplexity trên nhiều GPU. Trung bình perplexity của các GPU có đúng không?"
-    Không. Phải all-reduce **tổng** loss và **tổng** số token, chia, rồi mới lấy $\exp$. Trung bình của các tỉ số khác với tỉ số của các tổng, và $\exp$ của trung bình khác trung bình của $\exp$.
+    Không. Perplexity là $\exp$ của loss trung bình trên mỗi token. Cách đúng là all-reduce **tổng** loss và **tổng** số token, lấy tổng loss chia tổng số token, rồi mới lấy $\exp$ một lần. Lấy trung bình perplexity của các GPU thì sai ở hai chỗ. Các GPU có số token khác nhau nhưng lại được tính ngang nhau. Và trung bình của các $\exp$ không bằng $\exp$ của trung bình.
 
 ??? question "Clip gradient theo chuẩn với FSDP có gì khác?"
     Mỗi GPU chỉ có một phần gradient, nên chuẩn phải tính qua tất cả: mỗi GPU tính tổng bình phương phần của mình, all-reduce, rồi lấy căn. Với lớp `FullyShardedDataParallel` thì gọi `model.clip_grad_norm_`, không dùng bản thường. Với bản mới `fully_shard`, gradient là `DTensor` (tensor biết mình đang được chia thế nào), nên `torch.nn.utils.clip_grad_norm_` tự tính qua mọi GPU. Với DDP thì bản thường đúng, vì sau backward mọi GPU có gradient đầy đủ giống nhau.
@@ -151,7 +151,11 @@ Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một 
 1. **(Cơ bản)** GPU 0 có 3 mẫu với gradient trung bình $2$, GPU 1 có 1 mẫu với gradient $10$. DDP cho bao nhiêu? Đáp án đúng cho batch 4 mẫu là bao nhiêu?
 
 ??? success "Lời giải"
-    DDP cho $(2+10)/2=6$. Đúng ra là $(3\times2+10)/4=4$. Sửa: dùng tổng loss, all-reduce số mẫu, rồi chia cho tổng số mẫu; hoặc đệm và bỏ mẫu để số lượng bằng nhau.
+    DDP cho $(2+10)/2=6$. Đúng ra là $(3\times2+10)/4=4$. Có hai cách sửa.
+
+    Cách một: mỗi GPU lấy **tổng** loss của các mẫu mình giữ, all-reduce số mẫu để biết tổng số mẫu là 4, rồi dùng loss bằng tổng loss $\times2/4$. Phải nhân với số GPU (ở đây là 2) vì DDP sẽ tự chia gradient cho 2. Kiểm tra: GPU 0 có gradient $6\times2/4=3$, GPU 1 có $10\times2/4=5$, trung bình là $4$. Quên nhân thì ra $2$.
+
+    Cách hai: bỏ bớt hoặc lặp lại mẫu để các GPU có số mẫu bằng nhau.
 
 2. **(Trung bình)** Sửa bản tự viết ở mục 2 để mỗi tham số được gửi ngay khi gradient của nó xong. Gợi ý: `p.register_post_accumulate_grad_hook`.
 
@@ -161,4 +165,4 @@ Mô hình lớn thật thì ghép nhiều cách: tensor parallelism trong một 
 3. **(Khó)** All-reduce kiểu vòng với $N$ GPU và gradient cỡ $S$. Tính lượng dữ liệu mỗi GPU phải gửi. So với cách để một GPU thu hết rồi phát lại.
 
 ??? success "Lời giải"
-    Chia gradient thành $N$ mảnh cỡ $S/N$. Lượt đầu, $N-1$ bước, mỗi bước gửi một mảnh cho người kế và cộng dồn: xong thì mỗi GPU có tổng của một mảnh. Lượt sau thêm $N-1$ bước để phát các mảnh đã cộng. Mỗi GPU gửi $2(N-1)S/N<2S$. Cách kia: GPU trung tâm phải nhận $(N-1)S$ và phát $(N-1)S$, tăng theo số GPU và thành chỗ nghẽn.
+    Chia gradient thành $N$ mảnh, mỗi mảnh cỡ $S/N$. Giai đoạn một có $N-1$ bước. Ở mỗi bước, mỗi GPU gửi một mảnh cho GPU kế bên, và GPU nhận cộng mảnh đó vào mảnh cùng vị trí của mình. Xong giai đoạn này, mỗi GPU giữ tổng hoàn chỉnh của đúng một mảnh. Giai đoạn hai thêm $N-1$ bước nữa để chuyền các mảnh đã cộng đi khắp vòng. Vậy mỗi GPU gửi $2(N-1)$ mảnh, tức $2(N-1)S/N<2S$. Cách kia: GPU trung tâm phải nhận $(N-1)S$ và phát $(N-1)S$, tăng theo số GPU và thành chỗ nghẽn.

@@ -22,7 +22,7 @@
 | Trạng thái Adam | gấp đôi tham số | không |
 | Activation giữ cho backward | theo batch × độ dài × dim × số lớp | **có** |
 
-Với 1 tỉ tham số: $4+4+8=16$ GB, chưa có activation. Đó là hai đáp án của câu dự đoán.
+Với 1 tỉ tham số: $4+4+8=16$ GB, chưa có activation. Đó là đáp án câu dự đoán đầu. Đáp án câu thứ hai nằm ở cột cuối của bảng: tăng batch gấp đôi thì chỉ activation tăng gấp đôi, ba phần kia giữ nguyên.
 
 Activation khó nhẩm hơn vì phụ thuộc vào phép nào giữ gì. Cứ đo thử trên một khối Transformer, bằng hook trên các giá trị được giữ:
 
@@ -88,12 +88,12 @@ Xếp từ ít mất mát tới nhiều:
 | `scaled_dot_product_attention` | ma trận $T\times T$ | không mất gì |
 | giảm batch, thêm gradient accumulation | activation | chậm hơn một chút |
 | activation checkpointing | activation | thêm khoảng một forward |
-| optimizer 8-bit, hoặc chỉ học LoRA | trạng thái Adam, gradient | có thể ảnh hưởng chất lượng |
+| optimizer 8-bit (lưu trạng thái Adam bằng 1 byte mỗi số), hoặc LoRA (đóng băng trọng số gốc, chỉ học vài ma trận nhỏ thêm vào) | trạng thái Adam; với LoRA thì cả gradient | có thể ảnh hưởng chất lượng |
 | FSDP, chia qua nhiều GPU | tất cả | tốn thời gian trao đổi (bài [D4](04-nhieu-gpu.md)) |
 
-Câu trả lời tốt bắt đầu bằng "**phần nào** đang chiếm nhiều nhất?". Với mô hình nhỏ và batch lớn là activation, checkpointing giúp nhiều. Với mô hình lớn và batch 1 là tham số cùng trạng thái Adam, checkpointing gần như vô ích.
+Câu trả lời tốt bắt đầu bằng "**phần nào** đang chiếm nhiều nhất?". Mô hình nhỏ, batch lớn thì phần lớn nhất là activation, nên checkpointing giúp nhiều. Mô hình lớn, batch 1 thì phần lớn nhất là tham số và trạng thái Adam, nên checkpointing gần như vô ích.
 
-`torch.cuda.memory._record_memory_history()` rồi `_dump_snapshot()` cho biểu đồ bộ nhớ theo thời gian, thấy được dòng code nào cấp phát. Trong JAX là `jax.profiler.save_device_memory_profile`.
+Muốn biết dòng code nào cấp phát bộ nhớ, gọi `torch.cuda.memory._record_memory_history()` ở đầu chương trình, rồi `torch.cuda.memory._dump_snapshot("mem.pkl")` để lưu ra file. Kéo file đó vào trang pytorch.org/memory_viz thì có biểu đồ bộ nhớ theo thời gian. Trong JAX là `jax.profiler.save_device_memory_profile`.
 
 ## 3. Checkpoint bao nhiêu đoạn là vừa
 
@@ -118,8 +118,8 @@ Với Transformer, forward tốn khoảng $2\times\text{số tham số}$ phép t
 | Dấu hiệu | Nghẽn ở | Xử lý |
 |---|---|---|
 | thay dữ liệu bằng batch giả cố định thì nhanh hẳn | đọc dữ liệu | thêm worker, `pin_memory`, xử lý trước |
-| GPU rảnh nhiều, CPU một nhân chạy 100% | Python và dispatcher | `torch.compile`, gộp phép nhỏ, bỏ `.item()` |
-| GPU bận, ít phép tính mỗi giây | đọc ghi bộ nhớ GPU | gộp phép từng phần tử (`compile`, `jit`), giảm chép |
+| GPU rảnh nhiều, một nhân CPU chạy 100% | Python và dispatcher | `torch.compile`, gộp phép nhỏ, bỏ `.item()` |
+| GPU bận, nhưng số phép tính mỗi giây thấp xa mức tối đa của GPU | đọc ghi bộ nhớ GPU | gộp các phép từng phần tử bằng `torch.compile` hoặc `jit`, bớt những chỗ chép tensor |
 | GPU bận, gần tốc độ tối đa | chính phép tính | kiểu số nhỏ hơn, mô hình nhỏ hơn, thêm GPU |
 
 Luôn đo trước khi sửa. Đo đúng cách: bỏ vài lần chạy đầu, `torch.cuda.synchronize()` hoặc `block_until_ready()` trước khi bấm giờ, lặp nhiều lần rồi lấy trung vị.
@@ -139,7 +139,7 @@ print("thấy cả forward và backward:", {"aten::linear", "AddmmBackward0"} <=
 thấy cả forward và backward: True
 ```
 
-`prof.key_averages().table(sort_by="self_cpu_time_total")` in ra bảng các phép tốn thời gian nhất, còn `prof.export_chrome_trace("trace.json")` cho dòng thời gian mở được bằng Perfetto. JAX dùng `jax.profiler.trace(thư_mục)`.
+Đoạn code chỉ kiểm tra rằng profiler ghi được cả hai chiều: `aten::linear` là lớp tuyến tính ở forward, `AddmmBackward0` là nút backward của nó. Khi dùng thật thì in `prof.key_averages().table(sort_by="self_cpu_time_total")`, được bảng các phép tốn thời gian nhất. Hoặc gọi `prof.export_chrome_trace("trace.json")` rồi mở file bằng Perfetto (ui.perfetto.dev), trang web vẽ các phép theo dòng thời gian. JAX dùng `jax.profiler.trace(thư_mục)`.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Tham số, gradient, trạng thái Adam: 16 byte mỗi tham số, không phụ thuộc batch. Activation thì tăng theo batch.
@@ -151,12 +151,12 @@ thấy cả forward và backward: True
 !!! warning "Các phát biểu cần sửa"
     - **"`nvidia-smi` báo GPU 100% nghĩa là đã tận dụng hết."** Con số đó chỉ cho biết phần thời gian có **ít nhất một** kernel đang chạy, không cho biết kernel đó dùng bao nhiêu năng lực.
     - **"Batch lớn hơn luôn nhanh hơn."** Tới khi GPU đã bận hết thì thời gian mỗi mẫu không giảm nữa.
-    - **"Bộ nhớ lúc suy luận bằng lúc huấn luyện chia bốn."** Bỏ được gradient, trạng thái Adam và gần hết activation, nhưng mô hình ngôn ngữ lại cần KV cache.
+    - **"Bộ nhớ lúc suy luận bằng lúc huấn luyện chia bốn."** Con số bốn lấy từ 16 byte mỗi tham số lúc huấn luyện so với 4 byte lúc suy luận, nên chỉ đúng cho phần tham số. Activation cũng giảm gần hết, vì không phải giữ cho backward. Ngược lại, mô hình ngôn ngữ cần thêm chỗ cho KV cache (bài [D1](01-cung-mot-mang.md) mục 7).
 
 ## 7. Câu hỏi phỏng vấn
 
 ??? question "Vì sao bước đầu tiên chạy được mà bước thứ hai mới hết bộ nhớ?"
-    Trạng thái của Adam được tạo ở lần `step()` đầu tiên, nên từ bước hai mới có thêm hai mảng cỡ bằng tham số. Ngoài ra, nếu còn giữ `loss` hay output của bước trước, đồ thị cũ vẫn sống khi forward mới bắt đầu.
+    Adam chỉ tạo trạng thái ở lần `step()` đầu tiên. Lúc đó backward đã xong, activation đã được trả lại, nên vẫn đủ chỗ. Sang bước hai, forward phải giữ activation trong khi bộ nhớ đã có thêm hai mảng, mỗi mảng cỡ bằng tham số. Ngoài ra, nếu còn giữ `loss` hay output của bước trước, đồ thị cũ vẫn sống khi forward mới bắt đầu.
 
 ??? question "Tăng `num_workers` của DataLoader mà không nhanh hơn. Giải thích."
     Có thể dữ liệu không phải chỗ nghẽn. Nếu đúng là chỗ nghẽn thì: ổ đĩa đã hết băng thông, số nhân CPU không đủ, hoặc thời gian nằm ở việc chuyển dữ liệu giữa các tiến trình và lên GPU. Thử `pin_memory=True` với `non_blocking=True`, và chuyển phần xử lý nặng ra làm trước.

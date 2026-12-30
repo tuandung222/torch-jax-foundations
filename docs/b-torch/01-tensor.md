@@ -67,11 +67,15 @@ x[:, :1].expand(2, 4)  stride=(3, 0) offset=0 chung bộ nhớ: True
 
 `data_ptr()` là địa chỉ ô đầu tiên của dải số, nên hai địa chỉ bằng nhau nghĩa là cùng một dải. Cả năm dòng đều dùng chung một dải số. Câu dự đoán đầu vì vậy có đáp án: **gần như 0 byte**, chỉ thêm vài con số mô tả cách đi. Những tensor như vậy gọi là **view**.
 
-Dòng cuối có một điều hay: stride bằng **0**. Sang cột kế nhảy 0 ô, tức đọc lại đúng ô cũ. Đó là cách broadcasting hoạt động: một số được "chép" thành bốn mà không chép gì cả.
+Cách đọc một dòng: `x[1]` có offset 3 và stride 1, tức là bắt đầu ở ô số 3, mỗi lần nhảy 1 ô, được `4 5 6`. Đó đúng là hàng thứ hai của `x`.
+
+Dòng cuối đáng chú ý nhất. `x[:, :1]` là cột đầu, shape `(2, 1)`. `expand(2, 4)` kéo nó ra thành bốn cột giống nhau bằng cách đặt stride của trục cột bằng **0**: sang cột kế nhảy 0 ô, tức là đọc lại đúng ô cũ. Broadcasting cũng hoạt động như vậy: nhìn vào thì có bốn cột, trong bộ nhớ chỉ có một.
 
 ## 3. Khi nào `view` không chạy được
 
-`view(6)` cần đọc lần lượt cả sáu số với **một** bước nhảy đều. Với `x`, đi hết hàng này là tới ngay hàng kế, nên được. Với `x.T`, thứ tự cần đọc là `1 4 2 5 3 6`, tức các ô `0 3 1 4 2 5`. Không có stride nào đi được như vậy.
+`view(6)` trả về tensor một chiều, mà tensor một chiều chỉ có **một** stride. Vậy phải đọc được cả sáu số bằng một bước nhảy đều. Với `x` thì được: đọc hết hàng này là tới ngay hàng kế, bước nhảy luôn là 1. Với `x.T`, thứ tự cần đọc là `1 4 2 5 3 6`, tức các ô `0 3 1 4 2 5`: lúc thì nhảy tới 3 ô, lúc thì lùi 2 ô. Không có stride nào đi được như vậy.
+
+Nếu đọc hết hàng này sang hàng khác mà luôn đi qua các ô liền nhau, như với `x`, thì tensor gọi là **liền mạch** (*contiguous*). Hàm `is_contiguous()` kiểm tra điều đó.
 
 ```python
 import torch
@@ -152,11 +156,13 @@ lát lưu ra 4002 KB
 bản chép lưu ra 6 KB
 ```
 
-**`expand` rồi ghi thì hỏng.** Bốn cột dùng chung một ô, ghi vào một cột là đổi cả bốn: `y[:, 0] = 7` chạy êm và đổi mọi cột. PyTorch chỉ báo lỗi khi một lệnh ghi nhiều lần vào cùng một ô, như `y.add_(1)`. Cần ghi thì dùng `repeat` hoặc `.clone()`.
+Lát `big[:1]` chỉ có 1000 số, tức 4 KB, nhưng file nặng 4002 KB vì chứa cả một triệu số của `big`.
+
+**`expand` rồi ghi thì hỏng.** Lấy `y = x[:, :1].expand(2, 4)` như ở mục 2. Trong mỗi hàng, bốn cột của `y` là cùng một ô. Vì vậy `y[:, 0] = 7` đổi cả bốn cột mà không báo lỗi gì. PyTorch chỉ báo lỗi khi một lệnh ghi nhiều lần vào cùng một ô, như `y.add_(1)`. Cần ghi thì dùng `repeat`, hoặc gọi `.clone()` trước.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Tensor là một dải số cộng với cách đi trên đó: shape, stride, offset.
-    2. Chuyển vị, cắt lát, broadcast chỉ đổi cách đi. `view` cần các trục được gộp đi đều một bước (tensor liền mạch thì luôn được), `reshape` tự chép khi cần.
+    2. Chuyển vị, cắt lát, broadcast chỉ đổi cách đi, không chép số. `view` cũng không chép: với tensor liền mạch thì luôn chạy được, còn không thì có thể báo lỗi. `reshape` tự chép khi cần.
     3. `reshape` không đổi thứ tự trục. Muốn đổi thứ tự thì `transpose` hoặc `permute`.
 
 **Lần đọc đầu có thể dừng ở đây**, rồi sang bài [B2](02-do-thi-autograd.md).
@@ -171,7 +177,7 @@ CPU không đọc từng số. Nó kéo về cả một cụm ô liền nhau (th
 
 Vì vậy cộng theo hàng và cộng theo cột của một ma trận lớn có thể chênh nhau nhiều lần, dù số phép cộng như nhau. Các thư viện lớn đã chia khối để giảm chuyện này, nên khi đo trên PyTorch mức chênh thường nhỏ hơn lý thuyết.
 
-Với ảnh, có hai cách xếp: `NCHW` để các pixel của cùng một kênh cạnh nhau, `NHWC` để các kênh của cùng một pixel cạnh nhau. Nhiều phép tích chập trên GPU chạy nhanh hơn với kiểu thứ hai, và `x.to(memory_format=torch.channels_last)` đổi **stride** chứ không đổi shape.
+Với ảnh, có hai cách xếp: `NCHW` để các pixel của cùng một kênh cạnh nhau, `NHWC` để các kênh của cùng một pixel cạnh nhau. Nhiều phép tích chập trên GPU chạy nhanh hơn với kiểu thứ hai. Lệnh `x.to(memory_format=torch.channels_last)` chép số sang cách xếp `NHWC`. Shape in ra vẫn là `(N, C, H, W)`, chỉ có stride khác đi.
 
 **Còn JAX?** Mảng JAX không cho người dùng thấy stride và không có khái niệm view. `x.T` trong JAX, về mặt ngữ nghĩa, là một mảng mới. Việc có chép thật hay không, xếp bộ nhớ thế nào, là do XLA quyết định. XLA là chương trình tối ưu và dịch code của JAX sang lệnh máy, bài [C3](../c-jax/03-jit.md) nói tới. Đổi lại, giữa các mảng JAX không có chuyện sửa chỗ này mà chỗ kia đổi theo. Ngoại lệ duy nhất cần nhớ nằm ở ranh giới với numpy: trên CPU, `jax.device_put(a)` có thể dùng chung bộ nhớ với mảng numpy `a`, nên sửa `a` sau đó thì mảng JAX đổi theo. `jnp.array(a)` thì luôn chép.
 
@@ -200,7 +206,7 @@ Với ảnh, có hai cách xếp: `NCHW` để các pixel của cùng một kên
 ??? success "Lời giải"
     Stride là $(12,4,1)$. Sau `permute`: shape $(4,2,3)$, stride $(1,12,4)$. Quy tắc: `permute` hoán vị cả hai danh sách theo cùng một cách.
 
-2. **(Trung bình)** Dùng `as_strided` lấy mọi cửa sổ dài 3 của dải `0..5`, không chép dữ liệu.
+2. **(Trung bình)** `x.as_strided(shape, stride)` cho phép tự đặt shape và stride của một view. Dùng nó lấy mọi cửa sổ dài 3 của dải `0 1 2 3 4 5` mà không chép dữ liệu. Cửa sổ đầu là `0 1 2`, cửa sổ kế là `1 2 3`.
 
 ??? success "Lời giải"
     Có 4 cửa sổ. Sang cửa sổ kế nhảy 1 ô, sang phần tử kế cũng nhảy 1 ô:

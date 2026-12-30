@@ -11,19 +11,19 @@
 
 !!! predict "Dự đoán trước khi đọc"
     1. $y=5x$. Nếu $x$ nhích $v$ thì $y$ nhích bao nhiêu? Nếu gradient theo $y$ là $u$ thì gradient theo $x$ là bao nhiêu? Có gì đáng chú ý?
-    2. Trong JVP của $\sin(x)$, đạo hàm $v$ của input xuất hiện ở lũy thừa mấy?
+    2. Cho $x$ nhích một mức $v$. Trong công thức tính mức nhích của $\sin(x)$ (tức JVP của nó), $v$ xuất hiện ở lũy thừa mấy?
 
-## 1. Hai việc tưởng như phải viết riêng
+## 1. Viết JVP, suy ra VJP
 
 Mỗi phép tính có quy tắc JVP (forward mode) và quy tắc VJP (reverse mode). PyTorch viết sẵn VJP cho từng phép trong `derivatives.yaml`. JAX thì viết JVP cho từng phép, rồi **suy ra** VJP. Làm sao được?
 
 Bắt đầu từ câu dự đoán đầu. $y=5x$: input nhích $v$ thì output nhích $5v$. Gradient theo $y$ là $u$ thì gradient theo $x$ là $5u$. Cùng một phép "nhân 5", chỉ khác chiều đi. Với ma trận: $y=Ax$ có JVP là $Av$, và VJP là $A^\top u$. Đi ngược một phép tuyến tính là nhân với ma trận **chuyển vị**.
 
-Vậy nếu đạo hàm forward là một chương trình **tuyến tính** theo $v$, chỉ cần chuyển vị nó. Và nó luôn tuyến tính.
+Một chương trình gọi là **tuyến tính** theo $v$ nếu nó chỉ gồm các phép như nhân $v$ với số đã biết và cộng các kết quả lại. Nếu JVP là một chương trình như vậy thì muốn có VJP chỉ cần đi từ dòng cuối lên dòng đầu, và chuyển vị từng dòng. Mục 2 cho thấy JVP luôn tuyến tính. Mục 3 lấy chương trình đó ra, mục 4 chuyển vị nó.
 
 ## 2. JVP luôn tuyến tính theo tangent
 
-*Tangent* là mức nhích của một giá trị khi input nhích (bài [C4](04-tu-viet-jax.md) mục 2). Lấy $f(x)=x\sin x$ tại $x=2$. Các bước của JVP, với $v$ là mức nhích của $x$:
+*Tangent* là mức nhích của một giá trị khi input nhích (bài [C4](04-tu-viet-jax.md) mục 2). Lấy $f(x)=x\sin x$ tại $x=2$. Bảng dưới ghi từng bước của JVP, với $v$ là mức nhích của $x$. Dấu chấm trên đầu chỉ mức nhích: $\dot s$ là mức nhích của $s$.
 
 | Tính giá trị | Tính mức nhích |
 |---|---|
@@ -54,7 +54,9 @@ giá trị: 1.8186
   in e }
 ```
 
-Các con số $-0.4161$, $2.0$, $0.9093$ đã được tính và nằm sẵn trong chương trình. Chúng chính là **giá trị trung gian phải giữ lại** cho backward, trong JAX gọi là *residuals*. Ở PyTorch chúng nằm trong các nút, dưới tên `_saved_self`, `_saved_result`.
+So với cột phải của bảng ở mục 2: input `a` chính là $v$, `b` là $\dot s$, `c` và `d` là hai số hạng của $\dot y$, còn `e` là $\dot y$. Không còn phép `sin` hay `cos` nào, vì $\cos2=-0.4161$ và $\sin2=0.9093$ đã được tính ra số.
+
+Các con số $-0.4161$, $2.0$, $0.9093$ nằm sẵn trong chương trình như vậy chính là **giá trị trung gian phải giữ lại** cho backward, trong JAX gọi là *residuals*. Ở PyTorch chúng nằm trong các nút, dưới tên `_saved_self`, `_saved_result`.
 
 Trong `mini.trace`, việc này do `PartialInterpreter` làm: phép nào có input chưa biết thì ghi, còn lại thì tính. JAX 0.12 gộp phần này với phần JVP vào một interpreter tên là `LinearizeTrace`, trong `interpreters/ad.py`.
 
@@ -124,7 +126,11 @@ Bước transpose cũng cho thấy rõ cặp đối xứng ở bài [A3](../a-da
 
 `jax.lax.stop_gradient(x)` cho giá trị của `x` nhưng coi như hằng số khi lấy đạo hàm. Đây là `detach()` của JAX.
 
-`custom_vjp` để tự viết cả hai nửa. Ví dụ làm tròn với gradient đi thẳng, như bài [B4](../b-torch/04-hook-custom.md):
+`custom_vjp` để tự viết cả forward và backward của một hàm. Ví dụ dưới làm lại straight-through estimator của bài [B4](../b-torch/04-hook-custom.md): forward làm tròn, backward coi như không làm tròn. Đoạn code so ba cách:
+
+- `round_ste`, viết bằng `custom_vjp`.
+- Một dòng dùng `stop_gradient`. Giá trị vẫn là $x+(\text{round}(x)-x)=\text{round}(x)$. Phần trong `stop_gradient` được coi là hằng số, nên gradient chỉ đi qua $x$ đầu tiên.
+- `jnp.round` thường. Đồ thị của nó là các bậc thang phẳng nên gradient bằng 0.
 
 ```python
 import jax
@@ -198,7 +204,9 @@ print(jax.make_jaxpr(jax.grad(jax.checkpoint(f)))(1.0))
   in (c,) }
 ```
 
-Bản thường: `cos a` và `cos b` được tính ngay ở forward và giữ tới lúc dùng. Bản checkpoint: forward chỉ tính hai phép sin. Tới backward, khối `remat2` nhận lại **input** `a`, và tính lại `sin`, `cos` bên trong.
+Bản thường: `cos a` và `cos b` được tính ngay ở forward và giữ tới lúc dùng.
+
+Bản checkpoint: forward chỉ tính hai phép `sin`, không giữ `cos` nào. Phần backward nằm trong khối `remat2[...]`. Dòng cuối của khối, `] a 1.0:f32[]`, cho biết khối nhận **input** `a` và gradient ban đầu `1.0`. Bên trong khối, hai thứ này mang tên `d` và `e`. Nhìn vào `jaxpr={...}` sẽ thấy `sin` và `cos` được tính lại từ `d`.
 
 *Remat* là *rematerialization*, tức tính lại. `prevent_cse=True` cấm XLA gộp phép `sin` tính lại với phép `sin` đã tính ở forward, vì gộp thì lại phải giữ giá trị cũ.
 
@@ -229,7 +237,7 @@ Bản thường: `cos a` và `cos b` được tính ngay ở forward và giữ t
 ??? success "Lời giải"
     Chương trình tuyến tính: $c=3\dot x+2\dot y$, $e=c+\dot x$. Đi ngược với $1$: $\dot x$ nhận $3+1=4$, $\dot y$ nhận $2$. Kiểm tra: `mj.vjp(lambda x, y: x * y + x, 2.0, 3.0)[1](1.0)`.
 
-2. **(Trung bình)** Dùng `custom_vjp` viết hàm `clip_grad(x, limit)`: forward trả nguyên `x`, backward kẹp gradient trong $[-\text{limit},\text{limit}]$.
+2. **(Trung bình)** Dùng `custom_vjp` viết hàm `clip_grad(x, limit)`: forward trả nguyên `x`, backward kẹp gradient trong $[-\text{limit},\text{limit}]$. Gợi ý: `limit` không cần gradient, báo điều đó bằng `nondiff_argnums=(1,)`. Khi đó JAX gọi hàm backward với `limit` ở vị trí đầu tiên, rồi mới tới phần đã lưu và gradient.
 
 ??? success "Lời giải"
     ```python

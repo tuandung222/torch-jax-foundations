@@ -15,7 +15,7 @@
 
 ## 1. Lúc forward: mỗi phép để lại một nút
 
-Khi chạy `c = a * b` với `a.requires_grad=True`, PyTorch làm thêm ba việc ngoài phép nhân:
+Khi chạy `c = a * b`, với `a` và `b` đều cần gradient (`requires_grad=True`), PyTorch làm thêm ba việc ngoài phép nhân:
 
 1. Tạo nút `MulBackward0`.
 2. Cho nút đó **giữ lại** `a` và `b`, vì công thức gradient cần chúng.
@@ -44,6 +44,8 @@ giữ lại: 2.0 3.0
 phép cộng giữ lại: ['_saved_alpha']
 ```
 
+PyTorch gọi input thứ nhất là `self`, input thứ hai là `other`. Vì vậy `_saved_self` là giá trị của `a`, còn `_saved_other` là giá trị của `b`.
+
 `AddBackward0` chỉ giữ hệ số `alpha` (vì `torch.add` có dạng $a+\alpha b$), không giữ tensor nào. Đúng như bảng ở bài [A4](../a-dao-ham/04-vjp-hay-gap.md).
 
 ## 2. Leaf và phần còn lại
@@ -71,7 +73,9 @@ x là leaf: True tensor([2., 2.]) | y là leaf: False tensor([1., 1.])
 w là leaf: False
 ```
 
-Dòng cuối là lỗi thật: `.double()` hay `.to("cuda")` là một phép tính, nên `w` không còn là leaf, `w.grad` sẽ luôn là `None`, và optimizer từ chối nhận nó (`can't optimize a non-leaf Tensor`). Phải chuyển trước rồi mới đặt `requires_grad`: `torch.randn(3, device="cuda", requires_grad=True)`.
+Dòng cuối là một lỗi hay gặp trong code thật. `.double()` hay `.to("cuda")` cũng là một phép tính được ghi lại, nên `w` là kết quả của phép tính đó, không phải leaf. Leaf ở đây là tensor do `torch.randn` tạo ra, mà không biến nào giữ nó. Hậu quả là `w.grad` luôn là `None`, và optimizer từ chối nhận `w` (`can't optimize a non-leaf Tensor`).
+
+Cách đúng là chọn kiểu số và thiết bị ngay lúc tạo tensor, để không còn phép tính nào phía sau: `torch.randn(3, device="cuda", requires_grad=True)`.
 
 ## 3. Lúc backward: engine đi thế nào
 
@@ -82,7 +86,9 @@ Dòng cuối là lỗi thật: `.double()` hay `.to("cuda")` là một phép tí
 
 `run_backward` trong `mini.tape` viết lại đúng hai lượt này, trong khoảng 30 dòng Python. Nên đọc nó song song với mục này.
 
-Khi nhiều nút cùng sẵn sàng, nút được tạo **sau** ở forward chạy **trước**. Riêng `AccumulateGrad` có ưu tiên cao nhất. Backward cho phần chạy trên CPU dùng chính luồng đã gọi `backward()`, còn mỗi GPU có một luồng riêng. (*Luồng*, hay thread, là một dòng công việc chạy song song với các dòng khác trong cùng chương trình.)
+Khi nhiều nút cùng sẵn sàng, nút được tạo **sau** ở forward chạy **trước**. Riêng `AccumulateGrad` được ưu tiên cao nhất.
+
+Engine có thể làm nhiều việc cùng lúc. Mỗi dòng công việc chạy song song trong cùng một chương trình gọi là một *luồng* (*thread*). Mỗi GPU có một luồng riêng để chạy backward của nó. Phần backward trên CPU thì chạy ngay trong luồng đã gọi `backward()`.
 
 ## 4. Vì sao backward lần hai thì lỗi
 
@@ -127,13 +133,12 @@ Cái giá là phải nhớ `optimizer.zero_grad()`. Từ PyTorch 2.0, lệnh nà
 
 ## 6. Giữ đồ thị là giữ bộ nhớ
 
-Đồ thị sống chừng nào còn tensor trỏ tới nó. Dòng sau là lỗi rò rỉ bộ nhớ phổ biến nhất:
+Đồ thị còn sống chừng nào còn tensor trỏ tới nó. Lỗi rò rỉ bộ nhớ phổ biến nhất là cộng dồn loss để ghi log mà quên tách loss khỏi đồ thị, như dòng `total = total + loss` dưới đây. Hàm `depth` bắt đầu từ nút cuối, mỗi lần lùi về một nút đứng trước (theo nhánh đầu tiên), và đếm số nút đã đi qua:
 
 ```python
 import torch
 
 w = torch.ones(1000, requires_grad=True)
-history = []
 
 
 def depth(node):
@@ -194,7 +199,7 @@ print(first.item(), second.item(), "| nút của đạo hàm bậc nhất:", fir
 27.0 18.0 | nút của đạo hàm bậc nhất: MulBackward0
 ```
 
-`torch.autograd.grad` khác `backward` ở chỗ nó **trả về** gradient thay vì cộng vào `.grad`. Khi cần đạo hàm bậc hai thì nên dùng nó: gọi `backward(create_graph=True)` khiến `.grad` trỏ tới một đồ thị có chứa lại chính tham số đó, tạo thành vòng và dễ rò rỉ bộ nhớ.
+`torch.autograd.grad` khác `backward` ở chỗ nó **trả về** gradient thay vì cộng vào `.grad`. Khi cần đạo hàm bậc hai thì nên dùng `autograd.grad`. Nếu gọi `backward(create_graph=True)` thì tham số giữ `.grad`, `.grad` giữ đồ thị, và đồ thị lại giữ chính tham số đó. Ba thứ giữ nhau thành một vòng, nên bộ nhớ khó được trả lại.
 
 Trong `mini.tape`, điều này chạy được nhờ các hàm backward viết bằng chính `Tensor`, và `run_backward` chỉ tắt việc ghi khi `create_graph=False`.
 

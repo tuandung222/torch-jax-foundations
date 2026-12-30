@@ -15,6 +15,12 @@
 
 ## 1. Cả vòng huấn luyện trong một trang
 
+Đoạn code dưới khá dài, nên đọc theo ba phần:
+
+- `init`, `apply`, `loss_fn` là mô hình. Tham số là một list, mỗi lớp là một dict có `w` và `b`. `apply` chạy forward.
+- `adam_init`, `adam` là optimizer. `m` là trung bình trượt của gradient, `v` là trung bình trượt của bình phương gradient, `t` là số bước. Mỗi `jax.tree.map` áp một công thức của Adam lên mọi leaf.
+- `step` ghép hai phần trên lại và được bọc bằng `jit`.
+
 ```python
 import jax
 import jax.numpy as jnp
@@ -98,7 +104,8 @@ Khi phỏng vấn, viết bằng JAX thuần như mục 1 là an toàn nhất.
 Ý tưởng: ta chỉ nói **mảng nào chia theo trục nào**, còn trình biên dịch tự chia phép tính và tự chèn việc trao đổi dữ liệu.
 
 - `Mesh`: xếp các thiết bị thành lưới có tên trục, chẳng hạn trục `data` gồm 4 thiết bị.
-- `PartitionSpec`, thường viết tắt là `P`: nói mỗi trục của mảng chia theo trục nào của lưới. `P("data")` là chia trục đầu, `P()` là mỗi thiết bị giữ một bản đầy đủ.
+- `PartitionSpec`, thường viết tắt là `P`: nói mỗi trục của mảng chia theo trục nào của lưới. `P("data")` nghĩa là cắt trục đầu của mảng thành 4 phần, mỗi thiết bị giữ một phần. `P()` nghĩa là không cắt, thiết bị nào cũng giữ một bản đầy đủ.
+- `NamedSharding(mesh, P(...))`: ghép lưới và cách chia lại thành một **sharding**, tức mô tả đầy đủ phần nào của mảng nằm ở thiết bị nào. `jax.device_put(x, sharding)` đặt mảng `x` lên các thiết bị theo mô tả đó.
 
 Có thể thử ngay trên laptop bằng cách bảo JAX coi CPU là 4 thiết bị:
 
@@ -143,11 +150,11 @@ có bước cộng gradient giữa các thiết bị: True
 
 Hàm `step` không đổi một chữ. Đáp án câu dự đoán thứ hai: **trình biên dịch**. Nó thấy trung bình lấy trên trục đã chia, nên tự chèn `all-reduce`: mọi thiết bị góp phần của mình, cộng lại, rồi ai cũng nhận tổng.
 
-Chia **tham số** cũng làm như vậy. Lưới hai chiều `("data", "model")`, ma trận trọng số chia theo `P(None, "model")`, là *tensor parallelism*. PyTorch cần viết lớp riêng cho việc này hoặc dùng `DTensor`, vốn có cùng ý tưởng.
+Chia **tham số** cũng làm như vậy. Dùng lưới hai chiều có trục `data` và trục `model`, rồi chia ma trận trọng số theo `P(None, "model")`. `None` là không cắt trục đầu, `"model"` là cắt trục thứ hai theo trục `model` của lưới. Mỗi thiết bị khi đó chỉ giữ một số cột của ma trận. Cách chia này gọi là *tensor parallelism*. PyTorch cần viết lớp riêng cho việc này hoặc dùng `DTensor`, vốn có cùng ý tưởng.
 
 ## 4. Khi muốn tự viết phần trao đổi
 
-`jax.shard_map(f, ...)` chạy `f` trên từng thiết bị với **phần dữ liệu của nó**, và ta tự gọi `jax.lax.psum`, `all_gather`. Cách này gần với DDP: phải tự lo, đổi lại biết chính xác thiết bị nào làm gì.
+`jax.shard_map(f, ...)` chạy `f` trên từng thiết bị, và mỗi thiết bị chỉ thấy **phần dữ liệu của mình**. Cần dữ liệu của thiết bị khác thì ta tự gọi hàm trao đổi bên trong `f`. `jax.lax.psum` cộng giá trị của mọi thiết bị, chính là all-reduce. `jax.lax.all_gather` gom các phần lại thành mảng đầy đủ. Cách này gần với DDP của PyTorch (bài [D4](../d-so-sanh/04-nhieu-gpu.md)): phải tự lo phần trao đổi, đổi lại biết chính xác thiết bị nào làm gì.
 
 `jax.pmap` là cách cũ hơn. Tài liệu hiện tại khuyên chuyển sang `shard_map`. Nhiều code và bài viết cũ vẫn dùng `pmap`, nên cần đọc hiểu được: nó như `vmap`, nhưng mỗi phần tử của trục đầu chạy trên một thiết bị.
 
@@ -179,7 +186,17 @@ Chia **tham số** cũng làm như vậy. Lưới hai chiều `("data", "model")
 1. **(Cơ bản)** Đổi vòng `for` 500 bước ở mục 1 thành `lax.scan`. Được gì, mất gì?
 
 ??? success "Lời giải"
-    `(params, state), losses = jax.lax.scan(lambda c, _: ((r := step(*c, x, y))[:2], r[2]), (params, state), None, length=500)`. Được: không quay về Python giữa các bước. Mất: không in, không lưu checkpoint ở giữa được dễ dàng. Thường dùng `scan` cho từng cụm 100 bước.
+    Trạng thái của `scan` là cặp `(params, state)`, output của mỗi bước là loss:
+
+    ```text
+    def body(carry, _):
+        params, state, loss = step(*carry, x, y)
+        return (params, state), loss
+
+    (params, state), losses = jax.lax.scan(body, (params, state), None, length=500)
+    ```
+
+    Được: không quay về Python giữa các bước. Mất: không in, không lưu checkpoint ở giữa được dễ dàng. Thường dùng `scan` cho từng cụm 100 bước.
 
 2. **(Trung bình)** Thêm gradient accumulation vào `step`: batch có shape `(k, b, ...)`, cộng gradient của `k` phần bằng `scan`.
 

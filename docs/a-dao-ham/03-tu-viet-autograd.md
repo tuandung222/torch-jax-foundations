@@ -24,7 +24,7 @@ Theo bài A1, muốn đi ngược thì mỗi kết quả phải biết hai đi�
 
 ## 2. Bản cho số
 
-Python coi `a + b` là cách viết gọn của `a.__add__(b)`, và `a * b` là `a.__mul__(b)`. Tự viết hai hàm đó thì ta quyết định được dấu `+` và `*` làm gì. Nên đọc đoạn dưới theo thứ tự: `__init__`, `__add__`, rồi `backward`.
+Python coi `a + b` là cách viết gọn của `a.__add__(b)`, và `a * b` là `a.__mul__(b)`. Tự viết hai hàm đó thì ta quyết định được dấu `+` và `*` làm gì. Hãy đọc đoạn dưới theo thứ tự: `__init__`, `__add__`, rồi `backward`.
 
 ```python
 class Value:
@@ -132,8 +132,8 @@ File `src/mini/tape.py` viết lại ý trên cho mảng, với cách tổ chứ
 | Trong `Value` ở trên | Trong `mini.tape` và PyTorch | Vì sao đổi |
 |---|---|---|
 | `parents`, `send` nằm trên tensor | gom vào một nút riêng, `tensor.grad_fn` | xóa tensor đi thì đồ thị vẫn còn |
-| `send` nhớ thẳng giá trị | nút giữ danh sách `saved` | giải phóng được sau backward, kiểm tra được sửa in-place |
-| xếp thứ tự trước | đếm số nơi còn nợ | dùng được khi nhiều phần của đồ thị chạy song song |
+| `send` nhớ thẳng giá trị | nút giữ danh sách `saved` | giải phóng được sau backward, và phát hiện được khi giá trị đã bị sửa tại chỗ (bài B3) |
+| xếp thứ tự trước | đếm số gradient còn thiếu | dùng được khi nhiều phần của đồ thị chạy song song |
 | `send` viết bằng phép tính của numpy | viết bằng chính `Tensor` | lấy được đạo hàm bậc hai |
 
 Dùng nó như dùng PyTorch. Đoạn dưới huấn luyện một mạng hai lớp học hàm $y=x^2$ và in loss của hai bên:
@@ -185,7 +185,7 @@ Cùng một con số tới chữ số thứ sáu. Nên mở file đó ra đọc:
     Nói thiết kế trước khi gõ: lớp `Value` giữ `data`, `grad`, các input, và một hàm gửi gradient về. Viết `+` và `*` trước, rồi `backward` với topological sort, rồi thử ngay với $d=ab+a$ vì biểu thức này có biến dùng lại. Sau đó mới thêm `-`, `/`, `exp`, `tanh`. Cuối cùng kiểm tra bằng sai phân. Người chấm thường nhìn ba điểm: có `+=` không, có xếp thứ tự không, có tự nghĩ ra cách kiểm tra không.
 
 ??? question "Topological sort bằng đệ quy có vấn đề gì với mạng rất sâu?"
-    Python giới hạn độ sâu đệ quy, mặc định 1000. Đồ thị dài vài nghìn nút, chẳng hạn RNN chạy nhiều bước, sẽ gây `RecursionError`. Cách sửa là thay đệ quy bằng một list các nút đang chờ do ta tự quản lý, hoặc đếm số nơi còn nợ như `run_backward` trong `mini.tape`. Engine của PyTorch cũng không đệ quy theo đồ thị.
+    Python giới hạn độ sâu đệ quy, mặc định 1000. Đồ thị dài vài nghìn nút, chẳng hạn RNN chạy nhiều bước, sẽ gây `RecursionError`. Cách sửa là thay đệ quy bằng một list các nút đang chờ do ta tự quản lý, hoặc đếm số gradient còn thiếu như `run_backward` trong `mini.tape`. Engine của PyTorch cũng không đệ quy theo đồ thị.
 
 ??? question "Kiểm tra gradient tự viết bằng cách nào?"
     So với sai phân hai phía $\frac{f(x+h)-f(x-h)}{2h}$, sai số cỡ $h^2$ thay vì $h$. Dùng float64 và $h$ khoảng $10^{-6}$: $h$ quá lớn thì công thức kém chính xác, quá nhỏ thì sai số làm tròn chiếm hết. PyTorch có sẵn `torch.autograd.gradcheck`, và nó cũng đòi input float64. Bài [A4](04-vjp-hay-gap.md) có ví dụ.

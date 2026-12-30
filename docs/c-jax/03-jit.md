@@ -24,7 +24,9 @@
 
 Từ lần thứ hai, nếu tra cache thấy thì nhảy thẳng tới bước chạy, không động tới thân hàm Python nữa. (*Cache* ở đây là một từ điển: khóa là mô tả của input, giá trị là chương trình đã biên dịch.)
 
-XLA thay đổi chương trình khá nhiều. Hàm dưới có `sin` tính hai lần và một phép không ai dùng:
+XLA thay đổi chương trình khá nhiều. Hàm dưới có năm phép: `exp`, `sin`, nhân 2, `sin` lần nữa, cộng. Trong đó `sin` bị tính hai lần, còn kết quả của `exp` thì không ai dùng.
+
+Để xem XLA làm gì với hàm này, đoạn code gọi riêng từng bước ở trên. `.lower(1.0)` là bước 1 và 2, `.compile()` là bước 3, `.as_text()` lấy chương trình đã biên dịch ra dạng chữ:
 
 ```python
 import jax
@@ -54,7 +56,7 @@ sau XLA: sin xuất hiện 1 lần, exp 0 lần
 
 ## 2. Khóa của cache
 
-Khóa gồm: **shape và kiểu số** của từng leaf, **cấu trúc** của pytree, **giá trị** của các tham số static, và **chính hàm đó**. Khác một thứ là trace lại. Hai thứ ít gặp hơn cũng nằm trong khóa: `weak_type` (số Python `2.0` khác với `jnp.float32(2.0)`), và cách mảng được chia lên các thiết bị (*sharding*, bài [C7](07-huan-luyen.md)).
+Khóa gồm: **shape và kiểu số** của từng leaf, **cấu trúc** của pytree, **giá trị** của các tham số static, và **chính hàm đó**. Khác một thứ là phải biên dịch lại. Hai thứ ít gặp hơn cũng nằm trong khóa: `weak_type` (số Python `2.0` khác với `jnp.float32(2.0)`), và cách mảng được chia lên các thiết bị (*sharding*, bài [C7](07-huan-luyen.md)).
 
 ```python
 import jax
@@ -95,17 +97,17 @@ cỡ 3, int32      tổng số lần trace: 5
 
 Đáp án câu dự đoán đầu: **hai** lần. `2.0` và `3.0` cùng kiểu nên dùng chung, `2` là int nên phải trace lại. Mẹo đếm bằng biến toàn cục ở trên rất tiện để dò lỗi.
 
-Khác với `torch.compile`, JAX không tự chuyển sang shape động: **mỗi shape mới là một lần biên dịch**. Với câu có độ dài thay đổi, cách làm thường dùng là đệm về vài mức cố định, chẳng hạn 128, 256, 512 (*bucketing*).
+`torch.compile` có thể tự tạo một bản dùng chung cho nhiều cỡ (bài [B7](../b-torch/07-torch-compile.md)). JAX thì không: **mỗi shape mới là một lần biên dịch**. Với câu có độ dài thay đổi, cách thường dùng là chọn vài mức cố định, chẳng hạn 128, 256, 512, rồi thêm padding cho mỗi câu dài tới mức gần nhất. Cách này gọi là *bucketing*.
 
 **Ba cách vô tình biên dịch lại:**
 
 - `jax.jit(lambda x: ...)` đặt trong vòng lặp. Mỗi vòng tạo một hàm **mới**, nên cache luôn trống. Đưa `jit` ra ngoài.
-- Tham số static thay đổi liên tục, như truyền `step` làm static.
+- Tham số static có giá trị mới liên tục. Ví dụ: cho số thứ tự của bước huấn luyện làm static thì bước nào cũng phải biên dịch.
 - Batch cuối của epoch bị lẻ: thêm một lần biên dịch cho cỡ đó. Nếu cỡ thay đổi liên tục thì lần nào cũng biên dịch. Bỏ batch lẻ hoặc đệm cho đủ.
 
 ## 3. `static_argnums`
 
-Muốn dùng một tham số trong `range`, trong `if`, hay làm shape thì cho nó thành static: giá trị được biết lúc trace, đổi lại mỗi giá trị mới là một lần biên dịch. Ở đoạn dưới, `partial(jax.jit, static_argnames="n")` là `jax.jit` đã điền sẵn tham số đó.
+Muốn dùng một tham số trong `range`, trong `if`, hay làm shape thì cho nó thành static: giá trị được biết lúc trace, đổi lại mỗi giá trị mới là một lần biên dịch. Chỉ ra tham số static bằng vị trí (`static_argnums=1`) hoặc bằng tên (`static_argnames="n"`). Ở đoạn dưới, dòng `@partial(jax.jit, static_argnames="n")` tương đương với viết `power = jax.jit(power, static_argnames="n")` sau khi định nghĩa `power`.
 
 ```python
 from functools import partial
@@ -131,13 +133,21 @@ trace với n = 4
 8.0 125.0 16.0
 ```
 
+Gọi ba lần nhưng chỉ trace hai lần: `power(5.0, 3)` dùng lại bản đã biên dịch cho `n = 3`. Vòng `for` chạy được vì `n` là số thật lúc trace, không phải tracer.
+
 Dùng static cho thứ có **ít giá trị khác nhau**: số lớp, tên hàm kích hoạt, cờ `train`. Giá trị phải **hash được**, tức dùng làm khóa của dict được: số, chuỗi, tuple thì được, list và mảng thì không.
 
 ## 4. Vòng lặp và rẽ nhánh bên trong `jit`
 
 Vòng `for` Python bị trải ra lúc trace. 1000 bước thì jaxpr dài 1000 lần, trace và biên dịch rất lâu. Đó là đáp án câu dự đoán thứ hai. `jax.lax.scan` ghi vòng lặp thành **một** phép.
 
-Lấy việc cộng dồn dãy $(1,2,3)$, giống `cumsum` của pandas. Trạng thái bắt đầu từ 0, lần lượt thành 1, 3, 6, và mỗi bước ghi trạng thái mới ra. Viết bằng `scan`:
+Cú pháp là `jax.lax.scan(body, init, xs)`:
+
+- `body` là thân vòng lặp. Nó nhận trạng thái hiện tại và một phần tử của `xs`, trả về trạng thái mới và output của bước đó.
+- `init` là trạng thái ban đầu, `xs` là dãy cần đi qua.
+- Kết quả gồm trạng thái cuối, và output của mọi bước xếp thành một mảng.
+
+Ví dụ: cộng dồn dãy $(1,2,3)$, giống `cumsum` của pandas. Trạng thái bắt đầu từ 0, lần lượt thành 1, 3, 6. Output của mỗi bước chính là trạng thái mới:
 
 ```python
 import jax
@@ -227,7 +237,7 @@ RNN, chuỗi các bước khử nhiễu, và Transformer nhiều lớp giống n
 
 ## 5. Chạy không đồng bộ, và cách đo thời gian
 
-JAX cũng trả về ngay trong khi thiết bị còn đang tính, giống PyTorch trên GPU (bài [B6](../b-torch/06-duong-di-cua-mot-op.md) mục 4). Đo thời gian phải bỏ lần gọi đầu và đợi kết quả:
+JAX cũng trả về ngay trong khi thiết bị còn đang tính, giống PyTorch trên GPU (bài [B6](../b-torch/06-duong-di-cua-mot-op.md) mục 4). Vì vậy khi đo thời gian phải làm hai việc. Một là bỏ lần gọi đầu, vì lần đó có cả trace và biên dịch. Hai là gọi `.block_until_ready()` trên kết quả, để Python đợi tới khi thiết bị tính xong:
 
 ```python
 import time
@@ -278,7 +288,7 @@ bản cũ: Array has been deleted with shape=float32[3].
 
 !!! warning "Các phát biểu cần sửa"
     - **"Càng nhiều `jit` càng tốt."** Đặt `jit` ở ngoài cùng, bọc cả bước huấn luyện, thì XLA mới thấy được toàn bộ để gộp. `jit` từng hàm nhỏ tạo ranh giới không cần thiết.
-    - **"`lax.cond` luôn chỉ chạy một nhánh."** Bên trong `vmap`, nếu điều kiện khác nhau giữa các phần tử thì `cond` bị đổi thành chọn, và **cả hai** nhánh đều chạy.
+    - **"`lax.cond` luôn chỉ chạy một nhánh."** Bên trong `vmap`, nếu điều kiện phụ thuộc vào input có trục batch thì mỗi phần tử có thể cần một nhánh khác nhau. Khi đó `cond` bị đổi thành kiểu `jnp.where`: **cả hai** nhánh đều chạy, rồi mới chọn.
     - **"Biên dịch lại thì có cảnh báo."** Không. Chỉ thấy chậm. Đặt `jax_log_compiles` thành `True` để in ra mỗi lần biên dịch.
 
 ## 8. Câu hỏi phỏng vấn

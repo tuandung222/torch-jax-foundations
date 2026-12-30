@@ -87,7 +87,13 @@ with torch.no_grad():
 - **Dropout:** lúc train, tắt ngẫu nhiên một phần rồi nhân phần còn lại với $\frac{1}{1-p}$ để giá trị trung bình giữ nguyên. Lúc eval, không làm gì.
 - **BatchNorm:** lúc train, chuẩn hóa bằng trung bình của **batch hiện tại** và cập nhật một *running mean*, tức trung bình gộp dần qua các batch. Lúc eval, dùng running mean đó.
 
-LayerNorm không phụ thuộc cờ này, vì nó chuẩn hóa **trong từng mẫu**. Vector $(1,2,3)$ có trung bình $2$, phương sai $\frac{1+0+1}{3}=0.667$ (chia cho $n$, không phải $n-1$), nên thành $\frac{x-2}{\sqrt{0.667+\varepsilon}}=(-1.22,\,0,\,1.22)$. Sau đó nhân với một hệ số và cộng một độ lệch, cả hai đều học được. $\varepsilon$ nằm **trong** căn, để vector có mọi phần tử bằng nhau không gây chia cho 0.
+LayerNorm không phụ thuộc cờ này, vì nó chuẩn hóa **trong từng mẫu**. Lấy một mẫu là vector $(1,2,3)$:
+
+- Trung bình là $2$. Phương sai là $\frac{1+0+1}{3}=0.667$ (chia cho $n$, không phải $n-1$).
+- Trừ trung bình rồi chia cho độ lệch chuẩn: $\frac{x-2}{\sqrt{0.667+\varepsilon}}=(-1.22,\,0,\,1.22)$.
+- Nhân với một hệ số rồi cộng một độ lệch, cả hai đều học được.
+
+$\varepsilon$ là một số rất nhỏ, mặc định $10^{-5}$, đặt **trong** căn. Nhờ có nó, vector có mọi phần tử bằng nhau (phương sai bằng 0) không gây chia cho 0.
 
 ## 3. Adam và AdamW, bằng một con số
 
@@ -103,11 +109,13 @@ $$
 -\text{lr}\;\frac{\hat m}{\sqrt{\hat v}+\varepsilon}.
 $$
 
-Dấu mũ trên $m$ và $v$ là phần sửa cho những bước đầu. Lấy $g=1$: vì $m$ và $v$ khởi đầu từ 0, sau bước đầu $m=0.1$ và $v=0.001$, nhỏ hơn thật rất nhiều. **Bias correction** chia lại cho $1-\beta^t$: $\hat m=0.1/0.1=1$, $\hat v=0.001/0.001=1$. Với $g$ bất kỳ thì $\hat m=g$, $\hat v=g^2$. Vậy bước đầu tiên có độ lớn gần đúng bằng lr, dù gradient là $0.001$ hay $1000$ (miễn là $|g|$ lớn hơn nhiều so với $\varepsilon=10^{-8}$).
+Dấu mũ trên $m$ và $v$ là phần sửa cho những bước đầu. $m$ và $v$ khởi đầu từ 0, nên với $g=1$, sau bước đầu chỉ có $m=0.1$ và $v=0.001$, nhỏ hơn giá trị đúng (là 1) rất nhiều. **Bias correction** sửa bằng cách chia cho $1-\beta^t$, với $t$ là số thứ tự của bước. Ở bước đầu, $\hat m=0.1/(1-0.9)=1$ và $\hat v=0.001/(1-0.999)=1$.
+
+Thay $g=1$ bằng số khác thì sau bước đầu vẫn có $\hat m=g$ và $\hat v=g^2$, nên $\hat m/\sqrt{\hat v}$ luôn là $1$ hoặc $-1$. Vậy bước đầu tiên có độ lớn gần đúng bằng lr, dù gradient là $0.001$ hay $1000$ (miễn là $|g|$ lớn hơn nhiều so với $\varepsilon=10^{-8}$).
 
 **AdamW** khác ở chỗ đặt weight decay. Lấy $w=10$, $g=1$, lr $=0.1$, weight decay $=0.1$:
 
-- **Adam** cộng $0.1\times w=1$ vào gradient, được $2$. Rồi chuẩn hóa: $2/\sqrt{2^2}=1$. Bước $0.1$, còn $w=9.9$. Phần weight decay đã bị chuẩn hóa **mất**.
+- **Adam** cộng $0.1\times w=1$ vào gradient, nên gradient từ $1$ thành $2$. Rồi chuẩn hóa: $2/\sqrt{2^2}=1$. Bước $0.1$, còn $w=9.9$. Nếu không có weight decay thì gradient là $1$, chuẩn hóa xong cũng bằng $1$, và $w$ cũng về đúng $9.9$. Vậy ở bước này weight decay **không có tác dụng gì**.
 - **AdamW** để riêng: trước hết $w\leftarrow w-0.1\times0.1\times10=9.9$, rồi mới bước Adam $0.1$, còn $w=9.8$.
 
 Vậy câu dự đoán thứ hai có đáp án là **không bằng nhau**. Kiểm tra lại bằng code:
@@ -140,7 +148,9 @@ Gradient $(3,4)$ có độ dài 5. Clip với $c=1$ thì nhân tất cả với 
 
 ## 5. Gradient accumulation
 
-Muốn batch 64 mà bộ nhớ chỉ đủ 16: chạy 4 lần rồi mới `step()`. Vì `.grad` cộng dồn, chỉ cần chia loss cho 4:
+Muốn batch 64 mà bộ nhớ chỉ đủ 16: chạy forward và backward 4 lần, mỗi lần 16 mẫu, rồi mới `step()`. Gradient của 4 lần tự cộng dồn trong `.grad`.
+
+Có một chỗ phải sửa. `mse_loss` lấy trung bình trên 16 mẫu của từng phần. Cộng bốn trung bình như vậy thì lớn gấp 4 lần trung bình trên cả 64 mẫu. Vì vậy phải chia loss cho 4:
 
 ```python
 import torch
@@ -191,13 +201,15 @@ for value in (70000.0, 1e-8, 2049.0):
 2049.0 -> float16: 2048.0 | bfloat16: 2048.0
 ```
 
-**Vấn đề của float16:** gradient thường rất nhỏ, nhiều phần tử thành 0. **`GradScaler`** sửa bằng cách nhân loss với một số lớn (khởi đầu 65536) trước khi backward. Theo chain rule, mọi gradient cũng lớn lên chừng đó lần và thoát khỏi vùng bị làm tròn về 0. Trước `step()` thì chia lại. Nếu thấy `inf` hoặc `nan`, nó **bỏ qua** bước đó và giảm hệ số một nửa.
+Đọc từng dòng. 70000 vượt quá 65504 nên float16 thành `inf`, còn bfloat16 giữ được độ lớn nhưng làm tròn thành 70144. $10^{-8}$ quá nhỏ với float16 nên thành 0. Với 2049 thì cả hai đều không đủ chữ số, nên làm tròn thành 2048.
+
+**Vấn đề của float16:** gradient thường rất nhỏ, nên nhiều phần tử bị làm tròn thành 0. **`GradScaler`** sửa bằng cách nhân loss với một số lớn (khởi đầu 65536) trước khi backward. Theo chain rule, mọi gradient cũng lớn lên chừng đó lần và thoát khỏi vùng bị làm tròn về 0. Trước `step()` thì chia lại. Nếu thấy `inf` hoặc `nan`, nó **bỏ qua** bước đó và giảm hệ số một nửa.
 
 bfloat16 có khoảng giá trị như float32 nên **không cần** `GradScaler`. Đây là lý do huấn luyện mô hình lớn hiện nay hay dùng bfloat16.
 
 `torch.autocast` chọn kiểu số cho từng phép: phép nhân ma trận chạy ở 16 bit, những phép nhạy với sai số như nhiều hàm loss được giữ ở float32. Trọng số vẫn lưu ở float32, vì một cập nhật nhỏ cỡ $10^{-4}$ cộng vào số cỡ 1 trong bfloat16 sẽ bị làm tròn mất.
 
-Thứ tự đúng khi có cả `autocast`, `GradScaler` và clip. Đoạn dưới dùng bfloat16 để chạy được trên CPU, và khi đó `scaler` tự tắt. Trên GPU với float16 thì đổi thành `torch.autocast("cuda", dtype=torch.float16)`, các dòng còn lại giữ nguyên.
+Đoạn dưới cho thấy thứ tự đúng khi dùng cả `autocast`, `GradScaler` và clip. Để chạy được trên CPU, nó dùng bfloat16, còn `scaler` được tắt khi máy không có GPU (tham số `enabled`). Khi tắt, các lệnh của `scaler` vẫn gọi được nhưng không nhân chia gì, và `scaler.step(optimizer)` chỉ là `optimizer.step()`. Muốn chạy trên GPU với float16 thì chuyển `model`, `x`, `y` sang GPU, rồi đổi thành `torch.autocast("cuda", dtype=torch.float16)`. Thứ tự các dòng giữ nguyên.
 
 ```python
 import torch

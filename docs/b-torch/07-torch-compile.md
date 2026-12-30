@@ -28,15 +28,17 @@ Nếu biết trước cả ba phép, có thể sinh ra **một** kernel đi qua 
 
 ![Bốn chặng của torch.compile, từ code Python tới kernel](../assets/b7-compile.svg)
 
-**Chặng 1. TorchDynamo: lấy đồ thị ra từ code Python.** Trước khi chạy một hàm, Python dịch mã nguồn thành một danh sách lệnh nhỏ gọi là *bytecode*. Dynamo chen vào đúng lúc hàm sắp chạy, tự đọc từng lệnh bytecode đó với tensor giả (chỉ có shape, không có số), và gom các phép tính tensor thành một đồ thị FX, kiểu dữ liệu PyTorch dùng để lưu một danh sách phép tính. Gặp thứ không hiểu được thì nó **ngắt đồ thị** ở đó, để Python chạy đoạn ấy, rồi gom tiếp.
+**Chặng 1. TorchDynamo: lấy đồ thị ra từ code Python.** Trước khi chạy một hàm, Python dịch mã nguồn thành một danh sách lệnh nhỏ gọi là *bytecode*. Dynamo chen vào đúng lúc hàm sắp chạy, và tự đọc từng lệnh trong danh sách đó. Lúc đọc, nó dùng *tensor giả*: tensor chỉ có shape và kiểu số, không có số nào bên trong. Như vậy là đủ để biết mỗi phép cho ra shape gì mà không phải tính thật. Các phép tính tensor gặp trên đường được gom thành một **đồ thị FX**, là kiểu dữ liệu PyTorch dùng để lưu một danh sách phép tính.
 
-**Chặng 2. AOTAutograd: tạo sẵn đồ thị backward.** Nó chạy thử cả forward lẫn backward với tensor giả, được một đồ thị chung, rồi cắt làm hai. Chỗ cắt quyết định giá trị nào được giữ lại.
+Gặp thứ không hiểu được thì Dynamo **ngắt đồ thị** ở đó (*graph break*), để Python chạy đoạn ấy, rồi gom tiếp.
+
+**Chặng 2. AOTAutograd: tạo sẵn đồ thị backward.** Nó chạy thử cả forward lẫn backward với tensor giả, được một đồ thị chung, rồi cắt làm hai nửa: forward và backward. Giá trị nào nửa forward tính ra mà nửa backward cần tới thì phải được giữ lại. Vì vậy cắt ở đâu sẽ quyết định giữ những gì (mục 5 có ví dụ).
 
 **Chặng 3. Tách nhỏ phép tính** (*decomposition*). Hàng nghìn phép của PyTorch được viết lại theo một tập nhỏ hơn nhiều, để chặng sau đỡ phải lo từng phép. Thật ra việc này diễn ra ngay trong lúc AOTAutograd chạy thử, trước khi cắt đồ thị. Tách thành một chặng riêng chỉ để dễ hiểu.
 
 **Chặng 4. TorchInductor: sinh code.** Nó gộp phép tính lại rồi viết ra kernel: bằng Triton cho GPU (một ngôn ngữ giống Python để viết code chạy trên GPU), bằng C++ cho CPU.
 
-Xem thử đồ thị mà Dynamo lấy được:
+Xem thử đồ thị mà Dynamo lấy được. Tham số `backend` của `torch.compile` là một hàm: nó nhận đồ thị từ Dynamo và trả về thứ sẽ được chạy. Mặc định, phần này là các chặng 2 đến 4. Ở đây ta thay bằng hàm `show` tự viết. Hàm này cất đồ thị (`graph_module`) vào một list rồi trả lại y nguyên, nên không có tối ưu nào xảy ra:
 
 ```python
 import torch
@@ -68,7 +70,7 @@ def forward(self, L_x_ : torch.Tensor):
     return (relu,)
 ```
 
-Đồ thị lấy được là một hàm Python bình thường với đúng ba phép: `* 2`, `+ 1`, `relu`. Các đoạn như `y = None` chỉ để trả bộ nhớ sớm, đọc lướt qua được.
+Đồ thị được in ra dưới dạng một hàm Python, với đúng ba phép: `* 2`, `+ 1`, `relu`. `L_x_` là tên Dynamo đặt cho input `x`. Các đoạn như `y = None` chỉ để trả bộ nhớ sớm, đọc lướt qua được.
 
 ## 3. Graph break
 
@@ -115,7 +117,7 @@ def forward(self, L_y_ : torch.Tensor):
 tensor([-6., -6.]) số đồ thị: 3
 ```
 
-Đáp án câu dự đoán đầu: **vẫn chạy đúng**. Dynamo không có giá trị của `y.sum()` nên không biết đi nhánh nào. Nó cắt tại đó: đồ thị thứ nhất tính tới `gt`, Python thật xem kết quả và chọn nhánh, rồi đồ thị thứ hai tính phần còn lại. Khi gọi với số âm, nhánh kia chưa từng được biên dịch, nên có thêm đồ thị thứ ba.
+Đáp án câu dự đoán đầu: **vẫn chạy đúng**. Dynamo chỉ có tensor giả, không có giá trị của `y.sum()`, nên không biết đi nhánh nào. Nó cắt tại đó. Đồ thị thứ nhất tính tới `gt`, tức kết quả của phép so sánh `y.sum() > 0`. Python thật xem `gt` rồi chọn nhánh. Đồ thị thứ hai tính phần còn lại của nhánh đó, gồm `+ 1` và `* 3`. Khi gọi với số âm, nhánh không có `+ 1` chưa từng được biên dịch, nên có thêm đồ thị thứ ba.
 
 Giá phải trả: hai kernel không gộp được với nhau, và CPU phải đợi GPU để biết giá trị của `gt`.
 
@@ -185,7 +187,7 @@ Biên dịch lại quá nhiều lần (mặc định 8 lần cho một chỗ) th
 
 *Nối bài này với phần A và bài C5.*
 
-Lấy $f(x)=\sum\sin(e^x)$. AOTAutograd cho hai đồ thị:
+Lấy $f(x)=\sum\sin(e^x)$. Hàm `aot_function` chạy riêng chặng AOTAutograd. Nó nhận hai hàm do `show` tạo ra, một cho đồ thị forward, một cho đồ thị backward, và mỗi hàm in đồ thị của mình. `make_boxed_func` chỉ đổi cách truyền tham số, không cần để ý:
 
 ```python
 import torch
@@ -224,7 +226,9 @@ def forward(self, exp, detach, tangents_1):
 
 `primals_1` là input. `tangents_1` là gradient của output, tức $\bar y$ ở bài A4.
 
-Đọc dòng `return` của forward: ngoài kết quả, nó trả thêm `exp`. Đó là giá trị được giữ lại, và nó hiện ra thành **input** của backward. Trong autograd thường, giá trị được giữ nằm khuất trong các nút C++. Ở đây nó là một phần của đồ thị, nên trình biên dịch tối ưu được: giữ `exp`, hay giữ `x` rồi tính lại? Đây là bài toán gradient checkpointing (bài [B4](04-hook-custom.md)), và nó được giải tự động bằng thuật toán tìm lát cắt nhỏ nhất (*min-cut*).
+Đọc dòng `return` của forward: ngoài kết quả `sum_1`, nó trả thêm `exp` và `detach`. Đó là các giá trị được giữ lại, và chúng hiện ra thành **input** của backward. Backward cần $e^x$ ở hai chỗ: để tính $\cos(e^x)$ cho phép `sin`, và để làm đạo hàm của chính phép `exp`. Còn `detach` chỉ là `exp` sau khi gọi `detach()`, dùng chung bộ nhớ, nên thật ra chỉ phải giữ một mảng.
+
+Trong autograd thường, giá trị được giữ nằm khuất trong các nút C++. Ở đây nó là một phần của đồ thị, nên trình biên dịch cân nhắc được: giữ `exp`, hay giữ `x` rồi tính lại? Đây là bài toán gradient checkpointing (bài [B4](04-hook-custom.md)). Nó được giải tự động bằng thuật toán *min-cut*: tìm chỗ cắt giữa hai đồ thị sao cho lượng dữ liệu phải giữ là ít nhất.
 
 Vì có cả hai đồ thị ngay từ đầu nên gọi là *ahead-of-time*: backward được biên dịch trước khi có ai gọi `backward()`.
 

@@ -15,26 +15,34 @@
 
 ## 1. Một cái tên, nhiều cách làm
 
-`a * b` có thể nghĩa là: nhân trên CPU, nhân trên GPU, nhân ma trận thưa, nhân có ghi đồ thị, nhân hàng loạt trong `vmap`. PyTorch cần chọn đúng cách mỗi lần gọi.
+`a * b` có thể nghĩa là: nhân trên CPU, nhân trên GPU, nhân ma trận thưa, nhân có ghi đồ thị, nhân cho cả batch bên trong `vmap` (bài [C4](../c-jax/04-tu-viet-jax.md)). PyTorch cần chọn đúng cách mỗi lần gọi.
 
-Cách làm là một **bảng tra** có hai cột khóa, giống bảng hai chiều trong pandas:
+Cách làm là một **bảng tra**, giống một bảng pandas có index gồm hai cột: tên phép, và một *khóa* cho biết đang cần cách làm nào. Tra hai thứ đó thì ra hàm cần chạy. Tên phép có tiền tố `aten::`, vì ATen là thư viện C++ chứa mọi phép tính của PyTorch. `mul` là nhân từng phần tử, `mm` là nhân ma trận.
 
 | Phép | Khóa | Hàm C++ sẽ chạy |
 |---|---|---|
 | `aten::mul` | `CPU` | nhân trên CPU |
 | `aten::mul` | `CUDA` | nhân trên GPU |
-| `aten::mul` | `AutogradCPU` | tạo nút `MulBackward0`, giữ input, rồi **gọi tiếp** |
-| `aten::mm` | `AutocastCPU` | đổi input sang 16 bit, rồi gọi tiếp |
+| `aten::mul` | `AutogradCPU` | tạo nút `MulBackward0`, giữ input, rồi **gọi tiếp** khóa sau |
+| `aten::mm` | `AutocastCPU` | đổi input sang 16 bit, rồi gọi tiếp khóa sau |
 
-Không phải ô nào cũng có hàm riêng. `aten::mul` không có dòng nào cho `AutocastCPU`, nên khóa đó được bỏ qua (*fallthrough*). Vì vậy dưới autocast, `a @ b` ra 16 bit, còn `a * b` giữ nguyên kiểu số.
+Ba tên gọi cần nhớ:
 
-- **ATen** là thư viện C++ chứa mọi phép tính của PyTorch. Vì vậy tên phép có tiền tố `aten::`.
+- Phần tra bảng gọi là **dispatcher**.
+- Khóa gọi là **dispatch key**.
 - Hàm C++ thật sự làm một phép trên một loại thiết bị gọi là **kernel**.
-- Phần tra bảng gọi là **dispatcher**. Khóa gọi là **dispatch key**.
 
-## 2. Đi qua từng lớp
+Không phải cặp nào cũng có hàm riêng. Chẳng hạn bảng không có dòng nào cho `aten::mul` với `AutocastCPU`. Gặp cặp như vậy, dispatcher bỏ qua khóa đó và đi tiếp (*fallthrough*). Vì vậy dưới autocast, `a @ b` ra 16 bit, còn `a * b` giữ nguyên kiểu số.
 
-Mỗi tensor mang theo một **tập khóa**. Gọi một phép thì dispatcher gộp tập khóa của các input, chọn khóa có **ưu tiên cao nhất**, chạy hàm tương ứng. Hàm đó làm phần việc của mình, bỏ khóa của mình ra, rồi gọi lại dispatcher cho lớp kế tiếp.
+## 2. Một phép tính đi qua nhiều khóa
+
+Mỗi tensor mang theo một **tập khóa**. Khi gọi một phép, dispatcher làm như sau:
+
+1. Gộp tập khóa của các input.
+2. Chọn khóa có **ưu tiên cao nhất** và chạy hàm tương ứng.
+3. Hàm đó làm phần việc của mình, bỏ khóa của mình ra khỏi tập, rồi gọi lại dispatcher để chạy khóa kế tiếp.
+
+Cứ vậy cho tới khóa cuối cùng, nơi phép tính thật sự được làm. Phần còn lại của bài gọi mỗi chặng như vậy là một *lớp*. Đây không phải lớp của mạng neural.
 
 ```python
 import torch
@@ -65,7 +73,9 @@ Thứ tự này có ý nghĩa. Autocast đứng trước autograd, nên việc �
 
 ## 3. Ghi lại các phép ATen được gọi
 
-`TorchDispatchMode` cho phép đặt một hàm Python ở gần cuối đường đi, thấy mọi phép ATen thật sự được gọi:
+`TorchDispatchMode` cho phép chen một hàm Python vào gần cuối đường đi: sau autocast và autograd, ngay trước khi phép được tính thật. Nhờ vậy ta thấy mọi phép ATen thật sự chạy.
+
+Trong khối `with`, mỗi khi sắp chạy một phép, PyTorch gọi `__torch_dispatch__` thay cho phép đó. `func` là phép sắp chạy, `args` là các input của nó. Hàm dưới đây ghi lại tên phép, rồi gọi `func(*args, ...)` để phép vẫn chạy như bình thường:
 
 ```python
 import torch
@@ -96,7 +106,7 @@ backward: ['ones_like', 'expand', 'detach', 'threshold_backward', 't', 'mm', 't'
 Ba điều thấy được:
 
 - `linear` không có trong danh sách. Nó được tách thành `t` (chuyển vị) và `mm` (nhân ma trận) trước khi tới đây. Những phép như vậy gọi là **composite**: chúng không cần công thức gradient riêng, autograd lấy đạo hàm qua các phép con.
-- Backward cũng chỉ là các phép ATen bình thường. `threshold_backward` là gradient của ReLU, `mm` là $\bar W^\top=X^\top\bar Y$.
+- Backward cũng chỉ là các phép ATen bình thường. `ones_like` tạo gradient bằng 1 ở loss, `expand` là backward của `sum`, `threshold_backward` là backward của ReLU. `mm` là backward của phép nhân ma trận: `linear` tính $Y=XW^\top$, nên gradient theo $W$ là $\bar W=\bar Y^\top X$ (cách suy ra ở bài [A4](../a-dao-ham/04-vjp-hay-gap.md)). Các `t` đứng quanh nó chỉ là chuyển vị.
 - `detach` xuất hiện là do PyTorch bọc giá trị được giữ lại. Riêng `detach` cuối cùng là lúc `AccumulateGrad` cất gradient vào `.grad`.
 
 Công cụ đếm FLOP (`torch.utils.flop_counter`), chế độ `FakeTensor` của `torch.compile`, và nhiều công cụ dò lỗi đều dựng trên cơ chế này.
@@ -147,12 +157,12 @@ print(measure(lambda: x @ x, device) > 0)
 
 Vài hệ quả khác của việc chạy không đồng bộ:
 
-- `.item()`, `.cpu()`, `print(tensor)`, `if tensor > 0:` đều **bắt CPU đợi**, vì cần giá trị thật. Có một dòng như vậy trong mỗi bước là đủ để GPU phải ngồi chờ.
-- Lỗi trên GPU, như chỉ số vượt quá bảng embedding, hiện ra ở một dòng **sau** dòng gây lỗi. Chạy với `CUDA_LAUNCH_BLOCKING=1 python train.py` để GPU làm từng phép một (đây là một *biến môi trường*, tức thiết lập đặt trước khi chương trình chạy), hoặc chạy lại trên CPU để có thông báo rõ hơn.
+- `.item()`, `.cpu()`, `print(tensor)`, `if tensor > 0:` đều **bắt CPU đợi**, vì cần giá trị thật. Trong lúc đợi, CPU không xếp thêm được việc nào. GPU làm xong thì hàng đợi đã rỗng, nên tới lượt GPU ngồi chờ CPU. Chỉ cần mỗi bước có một dòng như vậy là đã chậm đi.
+- Lỗi trên GPU, như chỉ số vượt quá bảng embedding, hiện ra ở một dòng **sau** dòng gây lỗi, vì lúc phép đó chạy thì Python đã đi tiếp. Muốn thấy đúng dòng thì chạy `CUDA_LAUNCH_BLOCKING=1 python train.py`. Phần đứng trước `python` là một *biến môi trường*, tức thiết lập đặt trước khi chương trình chạy. Thiết lập này bắt CPU đợi xong từng phép rồi mới đi tiếp. Cách khác là chạy lại trên CPU để có thông báo rõ hơn.
 
 ## 5. Bộ nhớ GPU: caching allocator
 
-Muốn có bộ nhớ GPU thì phải xin qua *driver*, phần mềm của hãng GPU đứng giữa chương trình và card. Việc này rất chậm, và mỗi bước huấn luyện tạo rồi bỏ hàng nghìn tensor. Vì vậy PyTorch **không trả** bộ nhớ khi tensor bị xóa, mà giữ lại để dùng cho tensor sau. Có hai con số khác nhau:
+Muốn có bộ nhớ GPU thì phải xin qua *driver*, phần mềm của hãng GPU đứng giữa chương trình và card. Việc này rất chậm, mà mỗi bước huấn luyện tạo rồi bỏ hàng nghìn tensor. Vì vậy khi một tensor bị xóa, PyTorch **không trả** bộ nhớ cho driver mà giữ lại để dùng cho tensor sau. Phần của PyTorch lo việc này gọi là *caching allocator*. Vì có phần giữ lại đó, ba con số sau khác nhau:
 
 | Con số | Nghĩa |
 |---|---|

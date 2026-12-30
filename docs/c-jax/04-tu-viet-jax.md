@@ -30,10 +30,11 @@ Vậy chỉ cần cho `mul` hỏi "hiện tại ai đang phụ trách?" rồi gi
 
 ## 2. Khung và `jvp`
 
-Bắt đầu với số, và hai phép cộng, nhân. Toàn bộ khung chỉ là hàm `bind`. Hai thứ cần biết trước khi đọc code:
+Bắt đầu với số, và hai phép cộng, nhân. Toàn bộ khung chỉ là hàm `bind`: mọi phép tính đi qua đó, và nó giao việc cho người đang phụ trách, lưu trong biến `current`. Ba thứ cần biết trước khi đọc code:
 
 - `Dual` giữ hai số. `primal` là giá trị. `tangent` là mức nhích của giá trị đó khi input nhích, tức vector $v$ ở bài A2. Đặt tangent của `a` bằng 1 và của `b` bằng 0 nghĩa là chỉ `a` nhích.
 - `use` là một khối `with` tự viết, giống `with torch.no_grad()`: vào khối thì đổi `current`, ra khối thì trả lại như cũ.
+- `parent` là người phụ trách **trước khi** `JVP` vào thay. Bài này gọi đó là *tầng dưới*. Khi tính bên trong quy tắc đạo hàm, `JVP` trả quyền phụ trách về cho tầng dưới. Tầng dưới cùng là `Eval`, nơi tính ra số thật.
 
 ```python
 import contextlib
@@ -101,10 +102,10 @@ print(jvp(lambda a, b: a * b + a, (2.0, 3.0), (1.0, 0.0)))
 Đúng $8$ và $4$. Đi theo từng bước:
 
 1. `jvp` gói `2.0` và `3.0` thành hai `Dual`, đặt `JVP` làm người phụ trách, rồi gọi hàm.
-2. `a * b` gọi `Dual.__mul__`, tới `bind`, tới `JVP.run`. Quy tắc đạo hàm của tích cho `Dual(6, 3)`.
-3. Các phép nhân **bên trong** quy tắc được làm khi người phụ trách đã đổi lại thành tầng dưới, ở đây là `Eval`.
+2. `a * b` gọi `Dual.__mul__`, tới `bind`, tới `JVP.run`. Giá trị là $2\times3=6$. Mức nhích theo quy tắc của tích là $1\times3+2\times0=3$. Vậy được `Dual(6, 3)`. Cộng thêm `a`, tức `Dual(2, 1)`, thì ra `Dual(8, 4)`.
+3. Khi tính các phép **bên trong** quy tắc, như $1\times3$, người phụ trách đã đổi lại thành tầng dưới, ở đây là `Eval`.
 
-Bước 3 là chỗ quan trọng nhất của bài. Nếu tầng dưới không phải `Eval` mà là một `JVP` khác, các phép bên trong quy tắc lại được lấy đạo hàm. Ta có đạo hàm bậc hai mà không viết thêm dòng nào.
+Bước 3 là chỗ quan trọng nhất của bài. Nếu tầng dưới không phải `Eval` mà là một `JVP` khác, các phép bên trong quy tắc lại được lấy đạo hàm, và ta có đạo hàm bậc hai. Bản rút gọn ở trên chưa làm được điều này, vì nó chưa biết nhân một số thường với một `Dual`. Bản đầy đủ `mini.trace` thì được: mục 5 có ví dụ `grad` của `grad`.
 
 ## 3. `vmap`
 
@@ -149,7 +150,7 @@ Hàm chỉ được gọi **một lần**, và thấy shape `(3,)`. Trong jaxpr 
 
 ## 4. `make_jaxpr` và `jit`
 
-Interpreter thứ ba không tính gì cả, chỉ ghi. Tracer của nó, `Var`, chỉ có shape:
+Interpreter thứ ba không tính gì cả, chỉ ghi. Tracer của nó là `Var`: có shape, không có giá trị. Trong đoạn dưới, `prim` là phép cần làm (như `add`, `mul`), `params` là tùy chọn của phép (như `axes`), `out_shape` suy ra shape của kết quả mà không cần tính, và `Eqn` là một dòng của jaxpr:
 
 ```text
 class StagingInterpreter:
@@ -240,9 +241,9 @@ Phép tính trong `f` luôn gặp tầng trên cùng trước. Phép `mul` trong
 
 ## 6. Hai điểm dễ sai khi có nhiều tầng
 
-**Lẫn đạo hàm của hai tầng.** Lấy $\frac{d}{dx}\Big[x\cdot\frac{d}{dy}(x+y)\Big]$ tại $x=1$. Đạo hàm trong bằng 1, nên cả biểu thức là $\frac{d}{dx}[x]=1$. Nhưng nếu tầng trong nhìn thấy `Dual` của $x$, vốn thuộc tầng ngoài, mà tưởng là của mình, nó cộng nhầm mức nhích của $x$ vào và cho đạo hàm trong bằng 2. Lỗi này có tên là *perturbation confusion*.
+**Lẫn đạo hàm của hai tầng.** Lấy $\frac{d}{dx}\Big[x\cdot\frac{d}{dy}(x+y)\Big]$ tại $x=1$. Đạo hàm trong bằng 1, nên cả biểu thức là $\frac{d}{dx}[x]=1$. Khi tính $x+y$, đạo hàm trong gặp hai `Dual`: $y$ là của nó, còn $x$ là của đạo hàm ngoài. Lẽ ra nó phải coi $x$ là hằng số, tức mức nhích bằng 0. Nếu không phân biệt được, nó lấy luôn mức nhích 1 của $x$, và đạo hàm trong thành $1+1=2$ thay vì 1. Lỗi này có tên là *perturbation confusion*.
 
-Bản 40 dòng ở mục 2 mắc đúng lỗi đó. `mini.trace` tránh bằng cách cho mỗi tracer nhớ **chủ** của nó (`owner`), và interpreter chỉ mở tracer của chính mình. JAX dùng *tag* cho cùng mục đích.
+Bản rút gọn ở mục 2 không phân biệt được, nên nó cho đạo hàm trong bằng 2. `mini.trace` tránh bằng cách cho mỗi tracer nhớ **chủ** của nó (`owner`), và interpreter chỉ mở tracer của chính mình. JAX dùng *tag* cho cùng mục đích.
 
 ```python
 from mini import trace as mj

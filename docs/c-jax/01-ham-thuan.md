@@ -10,10 +10,10 @@
     **Cách đọc:** đọc hết. Nếu mới chỉ dùng PyTorch, đây là bài làm quen với cách nghĩ khác.
 
 !!! predict "Dự đoán trước khi đọc"
-    1. Hàm có dòng `print("chạy")`, được bọc bằng `jax.jit`, gọi 3 lần với cùng kiểu input. Chữ `chạy` in ra mấy lần?
+    1. `jax.jit(f)` nhận hàm `f` và trả về một bản đã biên dịch, chạy nhanh hơn. Giả sử trong `f` có dòng `print("chạy")`. Gọi bản đó 3 lần với cùng kiểu input thì chữ `chạy` in ra mấy lần?
     2. `key = jax.random.key(0)`, gọi `jax.random.normal(key)` hai lần. Hai số có khác nhau không?
 
-## 1. Viết như numpy, trừ một điều
+## 1. Viết như numpy, nhưng mảng không sửa được
 
 `jax.numpy` cố ý giống numpy, nên phần lớn code chuyển sang gần như nguyên vẹn. Khác biệt lớn đầu tiên: mảng JAX **không sửa được**.
 
@@ -47,7 +47,9 @@ Hàm **thuần** (*pure function*) thỏa hai điều:
 
 `x * 2 + 1` là hàm thuần. Một bước huấn luyện viết kiểu PyTorch thì không: nó sửa tham số tại chỗ, đọc `.grad`, đổi trạng thái của Dropout.
 
-JAX cần hàm thuần vì cách nó làm việc: nó **chạy thử hàm một lần** với vật thế chỗ cho input, ghi lại các phép tính, rồi từ đó về sau chỉ dùng bản ghi. Những gì không phải phép tính trên input thì không có trong bản ghi. Đây cũng là câu trả lời cho mục 1: `x[0] = 1.0` sửa input, tức là một side effect, nên JAX không cho.
+JAX cần hàm thuần vì cách `jax.jit` làm việc. Lần đầu gọi một hàm đã bọc `jit`, JAX **chạy thử hàm một lần** với vật thế chỗ cho input và ghi lại các phép tính. Các lần gọi sau chỉ dùng bản ghi, không chạy lại code Python. Những gì không phải phép tính trên input thì không có trong bản ghi. Đây cũng là câu trả lời cho mục 1: `x[0] = 1.0` sửa input, tức là một side effect, nên JAX không cho.
+
+Hàm không bọc gì thì chạy từng phép một, như numpy.
 
 Trong đoạn dưới, `@jax.jit` đặt trên `def f` tương đương với viết `f = jax.jit(f)` ngay sau khi định nghĩa `f`.
 
@@ -112,15 +114,17 @@ cấu trúc: PyTreeDef({'layers': [*, *], 'w': *})
 [0.8 0.8 0.8] [-0.1 -0.1 -0.1]
 ```
 
-`jax.tree.map` là công cụ dùng nhiều nhất: áp một hàm lên từng leaf, hoặc lên các leaf tương ứng của nhiều cây. Cả bước cập nhật SGD chỉ là một dòng.
+Trong dòng `cấu trúc`, mỗi dấu `*` là chỗ của một leaf. JAX xếp các khóa của dict theo thứ tự chữ cái, nên `layers` in ra trước `w`.
+
+`jax.tree.map` là công cụ dùng nhiều nhất. Đưa vào một pytree thì nó áp hàm lên từng leaf. Đưa vào hai pytree cùng cấu trúc, như `params` và `grads` ở trên, thì nó ghép các leaf cùng vị trí thành từng cặp `(p, g)` rồi áp hàm lên mỗi cặp. Nhờ vậy cả bước cập nhật SGD chỉ là một dòng.
 
 Bên trong, mọi phép biến đổi của JAX đều làm cùng một việc: trải cây thành danh sách leaf, làm việc trên danh sách đó, rồi dựng lại cây. Vì vậy `grad`, `jit`, `vmap` nhận pytree ở mọi chỗ.
 
-Lớp tự viết không phải pytree cho tới khi đăng ký. Cách gọn nhất là dataclass với `jax.tree_util.register_dataclass`. Các thư viện mô hình như Flax và Equinox làm phần này giúp.
+JAX chỉ biết mở dict, list, tuple và vài kiểu có sẵn. Truyền một object của lớp tự viết vào hàm đã `jit` thì báo lỗi, vì JAX không biết bên trong có những mảng nào. Muốn dùng được thì phải **đăng ký** lớp đó với JAX. Cách gọn nhất là viết lớp dưới dạng dataclass rồi gọi `jax.tree_util.register_dataclass`. Các thư viện mô hình như Flax và Equinox làm phần này giúp.
 
 ## 4. Random key
 
-PyTorch và numpy có một bộ sinh số ngẫu nhiên **ẩn**: mỗi lần gọi `randn`, trạng thái bên trong đổi đi. Đó là side effect, nên JAX không dùng được. JAX bắt đưa trạng thái vào tường minh, gọi là **key**:
+PyTorch và numpy có một bộ sinh số ngẫu nhiên **ẩn**: mỗi lần gọi `randn`, trạng thái bên trong đổi đi. Đó là side effect, nên JAX không dùng được. Trong JAX, ta tự giữ trạng thái đó và truyền vào hàm như một tham số. Trạng thái này gọi là **key**. Hàm `jax.random.split(key)` tạo ra hai key mới từ một key. Ở đoạn dưới, `sub` đem dùng ngay, còn `key` giữ lại để tách tiếp:
 
 ```python
 import jax
@@ -146,8 +150,8 @@ Quy tắc: **mỗi key chỉ dùng một lần**. Dùng xong thì bỏ, cần th
 Đổi lại sự phiền phức là ba lợi ích:
 
 - Kết quả lặp lại được, kể cả khi đổi thứ tự các phép tính hay chạy trên nhiều máy.
-- `vmap` trên nhiều key cho nhiều mẫu ngẫu nhiên cùng lúc.
-- Checkpointing (bài C5) tính lại Dropout ra đúng mask cũ mà không cần lưu gì thêm.
+- Dùng được với `vmap`, phép biến hàm cho một mẫu thành hàm cho cả batch (bài [C4](04-tu-viet-jax.md)): đưa vào một batch key thì được một batch mẫu ngẫu nhiên.
+- Khi bỏ activation rồi tính lại để tiết kiệm bộ nhớ (*checkpointing*, bài [C5](05-grad.md)), Dropout cho lại đúng mask cũ mà không cần lưu gì thêm.
 
 Trong vòng lặp dài, `jax.random.fold_in(key, step)` tạo key mới từ key gốc và số bước, khỏi phải mang key theo.
 
@@ -170,7 +174,7 @@ chỉ số vượt quá: 2
 - Đọc quá giới hạn **không báo lỗi**. Chỉ số bị kéo về phần tử cuối. Ghi quá giới hạn thì bị bỏ qua. Lý do: trong `jit`, chương trình đã biên dịch chạy trên GPU không có chỗ nào để báo lỗi Python.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
-    1. JAX chạy thử hàm một lần rồi dùng bản ghi. Vì vậy hàm phải thuần: mọi thứ đi vào qua tham số, đi ra qua kết quả.
+    1. Với hàm đã bọc `jit`, JAX chạy thử một lần rồi dùng bản ghi. Vì vậy hàm phải thuần: mọi thứ đi vào qua tham số, đi ra qua kết quả.
     2. Tham số nằm trong pytree. `jax.tree.map` áp một hàm lên mọi leaf.
     3. Ngẫu nhiên đi theo key. Mỗi key dùng một lần, cần thêm thì `split`.
 
@@ -187,7 +191,7 @@ chỉ số vượt quá: 2
     Vì các phép biến đổi làm việc trên bản ghi của hàm, không phải trên chính hàm. Bản ghi được tạo một lần và dùng nhiều lần. Nếu hàm phụ thuộc trạng thái bên ngoài thì bản ghi đóng cứng giá trị cũ. Nếu hàm có side effect thì nó chỉ xảy ra lúc ghi. Hàm thuần còn cho phép gọi lại, đổi thứ tự, chạy song song một cách an toàn.
 
 ??? question "BatchNorm có trạng thái. Trong JAX viết thế nào?"
-    Trạng thái thành tham số và kết quả: `y, new_stats = batch_norm(params, stats, x, train)`. Loss trả về `(loss, new_stats)` và lấy gradient bằng `jax.value_and_grad(loss, has_aux=True)`. Đây là lý do nhiều mô hình JAX chuộng LayerNorm hoặc GroupNorm, vốn không có trạng thái.
+    Trạng thái (running mean và running variance) đi vào qua tham số và đi ra qua kết quả: `y, new_stats = batch_norm(params, stats, x, train)`. Hàm loss khi đó trả về cặp `(loss, new_stats)`. Lấy gradient bằng `jax.value_and_grad(loss, has_aux=True)`: `has_aux=True` báo rằng chỉ phần tử đầu của cặp là loss, phần tử sau chỉ được trả kèm. Đây là lý do nhiều mô hình JAX chuộng LayerNorm hoặc GroupNorm, vốn không có trạng thái.
 
 ??? question "Hai worker cùng dùng `key(0)` để xáo dữ liệu thì sao? Sửa thế nào?"
     Cả hai rút cùng một thứ tự, nên thấy dữ liệu trùng nhau. Dùng `fold_in(key, worker_id)` để mỗi worker có key riêng mà vẫn lặp lại được.

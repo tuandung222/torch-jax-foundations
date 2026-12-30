@@ -25,13 +25,13 @@ $$
 
 Xếp lại thành hàng thì $\bar A=\bar C\,(b_1\;\;b_2)=\bar C\,B^\top$. Tương tự $\bar B=A^\top\bar C$.
 
-Với ma trận lớn, mỗi phần tử của $C$ là một tích như trên, nên công thức giữ nguyên:
+Với ma trận lớn, mỗi phần tử của $C$ cũng là một tổng các tích như trên. Một phần tử của $A$ góp vào cả một hàng của $C$, nên gradient của nó là tổng các phần nhận về từ hàng đó. Viết tổng này cho mọi phần tử của $A$ thì được đúng một phép nhân ma trận:
 
 $$
 C=AB\quad\Longrightarrow\quad\bar A=\bar C\,B^\top,\qquad\bar B=A^\top\bar C .
 $$
 
-**Kiểm tra bằng shape.** Với cỡ ở câu dự đoán đầu: $\bar C$ là $2\times4$, $B^\top$ là $4\times3$, tích là $2\times3$, đúng cỡ của $A$. Thử ghép kiểu khác, như $B^\top\bar C$, thì không nhân được. Shape gần như ép ra công thức đúng, và đây là mẹo nên dùng khi bị hỏi bất ngờ.
+**Kiểm tra bằng shape.** Với cỡ ở câu dự đoán đầu: $\bar C$ là $2\times4$, $B^\top$ là $4\times3$, tích là $2\times3$, đúng cỡ của $A$. Thử ghép kiểu khác, như $B^\top\bar C$, thì không nhân được. Thường chỉ có một cách ghép vừa shape, nên đây là mẹo tốt khi lỡ quên công thức.
 
 Chú ý $\bar A$ cần $B$, còn $\bar B$ cần $A$. Vậy lớp tuyến tính `x @ W` phải giữ lại **input** `x` để tính gradient cho `W`. Đây là phần lớn bộ nhớ activation của Transformer.
 
@@ -60,11 +60,11 @@ $$
 \bar z=p-y,\qquad y=(1,0,0)\;\Rightarrow\;\bar z=(-0.335,\;0.245,\;0.090) .
 $$
 
-Đọc kết quả: đẩy logit đúng lên, đẩy các logit khác xuống, mỗi cái theo đúng mức nó đang sai. Khi mô hình đã đoán đúng với xác suất $0.99$, gradient chỉ còn $-0.01$, nên câu dự đoán thứ hai có đáp án là **nhỏ**.
+Bước cập nhật đi **ngược** dấu gradient. Vậy logit của lớp đúng (gradient âm) được đẩy lên, các logit khác (gradient dương) bị đẩy xuống. Lớp nào có xác suất càng xa nhãn thì bị đẩy càng mạnh. Khi mô hình đã đoán đúng với xác suất $0.99$, gradient chỉ còn $-0.01$, nên câu dự đoán thứ hai có đáp án là **nhỏ**.
 
 **Vì sao phải gộp hai phép làm một?** Nếu tính softmax rồi mới lấy log, có hai chỗ hỏng:
 
-- *Tràn số.* $e^{100}$ vượt quá float32 và thành `inf`. Cách sửa là trừ $\max z$ trước khi lấy mũ, và softmax không đổi. Mẹo này gọi là **log-sum-exp**.
+- *Tràn số.* $e^{100}$ vượt quá float32 và thành `inf`. Cách sửa là trừ $\max z$ khỏi mọi logit trước khi lấy mũ. Softmax không đổi, vì tử và mẫu cùng được chia cho một số. Mẹo này gọi là **log-sum-exp**.
 - *Log của 0.* Xác suất rất nhỏ bị làm tròn về 0, log thành $-\infty$, gradient thành `nan`.
 
 ```python
@@ -84,11 +84,13 @@ tính rời: inf | gộp: 200.0
 gradient: tensor([ 1., -1.,  0.])
 ```
 
+Bản tính rời hỏng vì $e^{200}$ thành `inf`: xác suất của lớp đúng là $1/\infty=0$, và $-\ln0$ là `inf`. Bản gộp cho đúng 200, tức khoảng cách từ logit lớn nhất (200) tới logit của lớp đúng (0).
+
 `F.cross_entropy` nhận **logits**. Đưa xác suất đã qua softmax vào là lỗi hay gặp: nó lấy softmax lần nữa, chương trình vẫn chạy, loss vẫn giảm, chỉ là học chậm và kém.
 
 ## 4. Kiểm tra bằng sai phân
 
-Đừng tin công thức vừa suy ra. So với sai phân hai phía:
+Suy ra công thức xong thì nên kiểm tra lại, bằng cách so với sai phân hai phía (nhích lên và nhích xuống một lượng $h$):
 
 ```python
 import numpy as np
@@ -156,7 +158,7 @@ Các công thức này nằm trong file `tools/autograd/derivatives.yaml` của 
 ## 6. Câu hỏi phỏng vấn
 
 ??? question "Suy ra gradient của linear layer $Y=XW+b$ với batch."
-    $\bar W=X^\top\bar Y$, $\bar X=\bar YW^\top$, $\bar b=$ tổng $\bar Y$ theo trục batch (vì $b$ được broadcast). Kiểm tra shape: $X$ là $B\times n$, $W$ là $n\times m$, $\bar Y$ là $B\times m$, nên $X^\top\bar Y$ là $n\times m$. Để ý $X^\top\bar Y$ là **tổng** các tích ngoài của từng mẫu trong batch, nên gradient theo từng mẫu đã mất ở bước này. Muốn có gradient từng mẫu thì dùng `vmap` hoặc hook (bài [C6](../c-jax/06-ghep-bien-doi.md)).
+    $\bar W=X^\top\bar Y$, $\bar X=\bar YW^\top$, $\bar b=$ tổng $\bar Y$ theo trục batch (vì $b$ được broadcast). Kiểm tra shape: $X$ là $B\times n$, $W$ là $n\times m$, $\bar Y$ là $B\times m$, nên $X^\top\bar Y$ là $n\times m$. Để ý $X^\top\bar Y$ là **tổng** các tích ngoài (outer product) của từng mẫu trong batch, nên gradient theo từng mẫu đã mất ở bước này. Muốn có gradient từng mẫu thì dùng `vmap` hoặc hook (bài [C6](../c-jax/06-ghep-bien-doi.md)).
 
 ??? question "Vì sao `sqrt` hay làm gradient thành `inf` hoặc `nan`?"
     Đạo hàm là $\frac{1}{2\sqrt x}$, tại 0 là `inf`. Nếu gradient đi tới là 0 thì $0\times\infty$ là `nan`, và `nan` lan ra mọi tham số. Hay gặp khi **tự viết** chuẩn của một vector bằng `(x**2).sum().sqrt()` và vector đó toàn số 0. `x.norm()` và `x.std()` của PyTorch đã xử lý trường hợp này (gradient bằng 0), còn `jnp.linalg.norm` và `jnp.std` của JAX thì vẫn cho `nan`. Cách sửa: `sqrt(x + eps)`, hoặc `clamp` trước khi lấy căn.

@@ -91,7 +91,7 @@ for x, y in valid_loader:
     5. Vòng đánh giá thiếu `no_grad()`. Thiếu `model.eval()` là thói quen xấu, dù mạng này chưa có Dropout hay BatchNorm.
     6. `argmax(dim=0)` lấy theo trục batch. Phải là `dim=-1`.
 
-    Thêm một lỗi nhỏ: `correct` chưa được khởi tạo. Điểm 4 cho ai nói được lỗi nào **báo ra** (lỗi khởi tạo; lỗi 6 khi batch size khác 4) và lỗi nào **im lặng** (1 tới 5).
+    Thêm một lỗi nhỏ: `correct` chưa được khởi tạo. Điểm 4 cho ai nói được lỗi nào làm chương trình **dừng** và lỗi nào **im lặng**. Làm dừng: `correct` chưa khởi tạo, và lỗi 6 khi batch size khác 4 (trừ batch size 1, vì khi đó broadcasting làm phép so sánh vẫn chạy). Với `dim=0`, `pred` luôn có 4 phần tử (số lớp), còn `y` có số phần tử bằng batch size, nên phép so sánh báo lỗi. Im lặng: lỗi 1 tới 5.
 
 ## Buổi 3. JAX và thiết kế
 

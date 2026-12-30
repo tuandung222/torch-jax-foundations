@@ -44,7 +44,7 @@ print(per_sample(1.0, x, y))
 
 `in_axes=(None, 0, 0)`: `w` dùng chung, còn `x` và `y` có trục batch ở đầu.
 
-Đáp án câu dự đoán thứ hai: `vmap(grad(f))` hợp lệ. `grad(vmap(f))` báo lỗi vì `vmap(f)` trả về một vector, mà `grad` cần một số. Muốn vậy thì phải lấy trung bình trước.
+Đáp án câu dự đoán thứ hai: `vmap(grad(f))` hợp lệ. `grad(vmap(f))` báo lỗi vì `vmap(f)` trả về một vector loss, mà `grad` cần hàm trả về một số. Muốn để `grad` ở ngoài thì phải lấy trung bình vector đó trước, và khi ấy chỉ còn một gradient chung cho cả batch.
 
 **Giá phải trả:** gradient từng mẫu chiếm bộ nhớ gấp batch size lần gradient thường. Với mô hình lớn thì không chứa nổi, phải tính theo từng phần nhỏ.
 
@@ -80,7 +80,7 @@ Hai số đầu ra đúng bằng cột đầu của Hessian, vì $v=(1,0)$. `hvp
 
 `jit(vmap(grad(f)))` và `vmap(grad(jit(f)))` cho cùng kết quả. Nên để `jit` **ngoài cùng**. Với `vmap(grad(jit(f)))`, chỉ phần nằm trong `jit` được biên dịch, còn những phép mà `grad` và `vmap` thêm vào ở ngoài thì chạy rời từng phép một.
 
-Trong jaxpr, `jit` hiện ra như một khối con. Các phép biến đổi khác đi qua thì biến đổi khối đó và giữ nguyên ranh giới của nó:
+Jaxpr cho thấy vì sao. Trong đó `jit` hiện ra như một khối con, và mỗi khối được biên dịch riêng. `grad` hay `vmap` đi qua thì đổi các phép bên trong khối, còn phép nào nằm ngoài khối thì vẫn ở ngoài. Khi đọc, lưu ý tên biến trong khối chỉ có nghĩa bên trong khối. Dòng `] a` ở cuối khối mới cho biết input truyền vào:
 
 ```python
 import jax
@@ -110,7 +110,7 @@ Trong thực tế: một `jit` bọc cả bước huấn luyện, gồm forward,
 
 ## 4. Huấn luyện nhiều mô hình cùng lúc
 
-Cả quá trình huấn luyện cũng chỉ là một hàm: từ (random key, learning rate) ra (loss cuối). Vậy `vmap` được nó. Dưới đây thử 4 learning rate cùng lúc:
+Cả quá trình huấn luyện cũng chỉ là một hàm: nhận learning rate, trả về loss cuối. Đã là hàm thì `vmap` được. Dưới đây, `train(lr)` huấn luyện 50 bước bằng `scan`, rồi `vmap` chạy nó với 4 learning rate cùng lúc:
 
 ```python
 import jax
@@ -152,7 +152,7 @@ Bên trong là `grad` trong `scan` trong `vmap` trong `jit`. Không có dòng n�
 
 ## 5. Cùng việc đó trong PyTorch
 
-`torch.func` mang các phép biến đổi này sang PyTorch. Khó khăn là `nn.Module` giữ tham số **bên trong**, trong khi `grad` cần hàm nhận tham số từ ngoài. `functional_call` lo việc đó:
+`torch.func` mang các phép biến đổi này sang PyTorch. Khó khăn là `nn.Module` giữ tham số **bên trong**, trong khi `grad` cần hàm nhận tham số từ ngoài. `functional_call(model, params, (x,))` giải quyết chỗ này: nó chạy `model(x)`, nhưng dùng các tensor trong dict `params` thay cho tham số của chính `model`:
 
 ```python
 import torch

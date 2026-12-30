@@ -21,6 +21,8 @@ $$
 \text{out}=\operatorname{softmax}\!\Big(\frac{QK^\top}{\sqrt d}+M\Big)V,\qquad M_{ij}=\begin{cases}0&j\le i\\-\infty&j>i\end{cases}
 $$
 
+$M$ là causal mask. Hàng $i$ là token đang nhìn, cột $j$ là token được nhìn. Ô có $j>i$ là token tương lai, nên bị cộng $-\infty$.
+
 Trước khi viết, nói shape của từng bước. Đây là điều người chấm muốn nghe:
 
 | Bước | Shape |
@@ -31,7 +33,7 @@ Trước khi viết, nói shape của từng bước. Đây là điều người
 | nhân với `v` | `(B, h, T, d)` |
 | đưa trục head về, ghép lại | `(B, T, dim)` |
 
-**Câu dự đoán đầu:** phải điền $-\infty$ **trước** softmax. Nếu softmax trước rồi mới đặt 0 thì tổng mỗi hàng không còn bằng 1, và tệ hơn, mẫu số của softmax đã chứa điểm của các token tương lai, nên thông tin vẫn rò qua.
+**Câu dự đoán đầu:** phải điền $-\infty$ **trước** softmax, để token tương lai nhận trọng số đúng bằng 0. Nếu softmax trước rồi mới đặt 0 thì sai ở hai chỗ. Thứ nhất, tổng mỗi hàng không còn bằng 1. Thứ hai, và tệ hơn: softmax chia mỗi số cho tổng của cả hàng, mà tổng đó đã gồm cả token tương lai. Đổi token tương lai thì các trọng số còn lại vẫn đổi theo.
 
 ## 2. PyTorch
 
@@ -74,7 +76,7 @@ torch.Size([3, 5, 8]) | token 0..2 không đổi: True
 
 Dòng kiểm tra cuối là thói quen nên có: sửa tương lai, xem quá khứ có đổi không. Nó bắt được mọi trường hợp nhìn thấy tương lai, nhưng không bắt được mask che quá tay (che luôn token hiện tại hoặc quá khứ), nên vẫn cần so với hàm có sẵn. Khi phỏng vấn, viết xong rồi tự kiểm tra như vậy cũng cho thấy cách làm việc cẩn thận.
 
-Trong code thật, ba dòng `scores`, `weights`, nhân `v` thay bằng `F.scaled_dot_product_attention(q, k, v, is_causal=True)`, có bản FlashAttention đỡ tốn bộ nhớ.
+Trong code thật, phần tính `scores`, `weights` và nhân với `v` được thay bằng một hàm có sẵn: `F.scaled_dot_product_attention(q, k, v, is_causal=True)`, với `F` là `torch.nn.functional`. Trên GPU, hàm này có thể dùng FlashAttention, cách tính attention theo từng khối nhỏ để không phải lưu cả ma trận $T\times T$.
 
 ## 3. JAX
 
@@ -126,7 +128,7 @@ trùng với scaled_dot_product_attention: True
 
 Một bẫy khi chép trọng số: `nn.Linear` lưu ma trận dạng `(out, in)` và tính $xW^\top$, còn code JAX ở trên dùng `(in, out)` và tính $xW$. Chuyển qua lại phải chuyển vị.
 
-## 4. Bảng dịch
+## 4. Bảng dịch từ PyTorch sang JAX
 
 | Việc | PyTorch | JAX |
 |---|---|---|
@@ -141,11 +143,11 @@ Một bẫy khi chép trọng số: `nn.Linear` lưu ma trận dạng `(out, in)
 | bỏ activation, tính lại | `torch.utils.checkpoint.checkpoint` | `jax.checkpoint` |
 | đổi thứ tự trục | `x.permute(1, 0, 2)` | `x.transpose(1, 0, 2)` |
 | đổi hai trục | `x.transpose(1, 2)` | `x.swapaxes(1, 2)` |
-| in giá trị trong hàm đã biên dịch | ngắt đồ thị | `jax.debug.print("{x}", x=x)` |
+| in giá trị trong hàm đã biên dịch | `print(x)`, nhưng gây graph break | `jax.debug.print("{x}", x=x)` |
 
 Hai dòng về đổi trục là chỗ dễ viết nhầm nhất: cùng tên `transpose` nhưng nhận tham số khác nhau.
 
-## 5. Chọn cái nào
+## 5. Khi nào chọn PyTorch, khi nào chọn JAX
 
 **PyTorch hợp hơn khi:** dùng lại mô hình và công cụ có sẵn, cần dò lỗi từng dòng, `if` và vòng lặp thay đổi theo dữ liệu, hoặc cả nhóm đã quen.
 
@@ -168,10 +170,10 @@ Câu trả lời tốt nói được **cái giá** của mỗi lựa chọn. PyT
 ## 7. Câu hỏi phỏng vấn
 
 ??? question "Vì sao chia cho $\sqrt d$?"
-    Nếu các thành phần của $q$ và $k$ độc lập, trung bình 0, phương sai 1 thì $q\cdot k$ có phương sai $d$. Với $d$ lớn, điểm số chênh nhau nhiều, softmax gần như chọn đúng một token, và gradient gần bằng 0. Chia cho $\sqrt d$ đưa phương sai về 1.
+    Giả sử các thành phần của $q$ và $k$ độc lập, trung bình 0, phương sai 1. Khi đó $q\cdot k$ là tổng của $d$ tích, mỗi tích có phương sai 1, nên có phương sai $d$. Với $d$ lớn, các điểm số chênh nhau nhiều, và softmax dồn gần hết trọng số vào một token. Lúc đó nhích điểm số một chút thì trọng số hầu như không đổi, tức gradient gần bằng 0. Chia cho $\sqrt d$ đưa phương sai về 1.
 
 ??? question "Độ phức tạp của attention? KV cache làm gì?"
-    Thời gian $O(T^2\cdot\text{dim})$, bộ nhớ cho ma trận trọng số $O(hT^2)$. Khi sinh từng token, $K$ và $V$ của token cũ không đổi, nên giữ lại và chỉ tính cho token mới: mỗi bước từ $O(T^2)$ còn $O(T)$. Đổi lại phải tốn bộ nhớ cho cache, cỡ $2\times\text{lớp}\times T\times\text{dim}$.
+    Thời gian $O(T^2\cdot\text{dim})$, bộ nhớ cho ma trận trọng số $O(hT^2)$. Khi sinh từng token, $K$ và $V$ của các token cũ không đổi. KV cache là chỗ giữ lại hai thứ đó. Mỗi bước chỉ cần tính $Q$, $K$, $V$ của token mới, rồi cho token mới nhìn các token trước. Tính theo $T$, mỗi bước giảm từ $O(T^2)$ còn $O(T)$. Đổi lại phải tốn bộ nhớ cho cache, cỡ $2\times\text{lớp}\times T\times\text{dim}$.
 
 ??? question "Chuyển mô hình từ PyTorch sang JAX. Kiểm tra thế nào cho chắc?"
     Tạo input bằng numpy, chuyển trọng số (nhớ chuyển vị các lớp tuyến tính), so output **từng lớp** từ dưới lên, ở float64 hoặc float32 với sai số cho phép. Sau đó so gradient, rồi mới so một bước optimizer. Các khác biệt mặc định hay gặp: epsilon của LayerNorm, bản xấp xỉ của GELU, thứ tự trục của tích chập.

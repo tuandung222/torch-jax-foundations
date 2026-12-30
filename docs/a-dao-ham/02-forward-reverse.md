@@ -29,12 +29,12 @@ $$
 J=\begin{pmatrix}\partial(xy)/\partial x&\partial(xy)/\partial y\\ \partial(x+y)/\partial x&\partial(x+y)/\partial y\end{pmatrix}=\begin{pmatrix}3&2\\1&1\end{pmatrix}.
 $$
 
-Có hai câu hỏi khác nhau để hỏi bảng này:
+Bảng này dùng để trả lời hai câu hỏi:
 
 - **"Nếu input nhích theo hướng $v$ thì output nhích thế nào?"** Lấy $J v$. Với $v=(1,0)$, tức chỉ $x$ nhích: $Jv=(3,1)$, đúng **cột** thứ nhất.
-- **"Nếu ta quan tâm tới output theo trọng số $u$ thì mỗi input quan trọng ra sao?"** Lấy $u^\top J$. Với $u=(1,0)$, tức chỉ quan tâm output đầu: $u^\top J=(3,2)$, đúng **hàng** thứ nhất.
+- **"Biết gradient của loss theo các output là $u$, gradient của loss theo các input là bao nhiêu?"** Lấy $u^\top J$. Với $u=(1,0)$, tức loss chỉ phụ thuộc output đầu: $u^\top J=(3,2)$, đúng **hàng** thứ nhất.
 
-Câu thứ nhất là **JVP** (*Jacobian-vector product*), câu thứ hai là **VJP** (*vector-Jacobian product*).
+Câu thứ nhất là **JVP** (*Jacobian-vector product*), câu thứ hai là **VJP** (*vector-Jacobian product*). Backward của một lớp chính là một VJP: nhận gradient theo output, trả gradient theo input.
 
 ```python
 import jax
@@ -56,7 +56,7 @@ jax vjp (Array(3., dtype=float32, weak_type=True), Array(2., dtype=float32, weak
 torch vjp tensor([3., 2.])
 ```
 
-Chữ `weak_type=True` trong kết quả của JAX thì bỏ qua được. Chú ý dòng PyTorch: `backward(gradient=u)` chính là VJP. Khi loss là một số, $u$ là $1$ và PyTorch tự điền giúp. Khi output là vector mà không đưa $u$ thì PyTorch báo lỗi, vì nó không biết ta quan tâm tới output nào.
+Chữ `weak_type=True` trong kết quả của JAX thì bỏ qua được. Chú ý dòng PyTorch: `backward(gradient=u)` chính là VJP. Khi loss là một số, $u$ là $1$ và PyTorch tự điền giúp. Khi output là vector mà không đưa $u$ thì PyTorch báo lỗi, vì nó không biết loss phụ thuộc vào từng output thế nào.
 
 ## 2. Vì sao không ai tính cả Jacobian
 
@@ -72,17 +72,17 @@ $$
 J=J_3\,J_2\,J_1 .
 $$
 
-Giả sử mỗi cái cỡ $1000\times1000$, và loss là một số nên ở đầu trái còn một vector hàng $u^\top$ với 1000 phần tử. Có hai cách nhân:
+Giả sử mỗi ma trận cỡ $1000\times1000$. Sau lớp cuối là loss, và loss là một số. Vì vậy gradient của loss theo output của mạng là một vector hàng $u^\top$ có 1000 phần tử, đứng ở đầu trái của tích. Có hai cách nhân:
 
 | Thứ tự | Phép tính | Số phép nhân |
 |---|---|---:|
 | Từ phải sang | $u^\top\big(J_3(J_2J_1)\big)$ | $1000^3+1000^3+1000^2\approx2\times10^9$ |
 | Từ trái sang | $\big((u^\top J_3)J_2\big)J_1$ | $3\times1000^2=3\times10^6$ |
 
-Chênh nhau hơn 600 lần, chỉ do đặt dấu ngoặc. Bắt đầu từ phía có vector thì mọi bước đều là vector nhân ma trận. Đó cũng là đáp án câu dự đoán thứ hai: với $J_3J_2J_1v$ thì vector ở bên phải, nên nhân $J_1v$ trước.
+Chênh nhau hơn 600 lần, chỉ do đặt dấu ngoặc. Bắt đầu từ phía có vector thì mọi bước đều là vector nhân ma trận, không bước nào phải nhân hai ma trận lớn. Đó cũng là đáp án câu dự đoán thứ hai: với $J_3J_2J_1v$ thì vector ở bên phải, nên nhân $J_1v$ trước.
 
-- Có vector ở phía **output** (một loss, nhiều tham số): đi từ output về. Đó là **reverse mode**, chuỗi các VJP.
-- Có vector ở phía **input** (một input, nhiều output): đi từ input tới. Đó là **forward mode**, chuỗi các JVP.
+- Khi có một loss và nhiều tham số, vector nằm ở phía **output**. Ta nhân từ output về, mỗi bước là một VJP. Đó là **reverse mode**.
+- Khi có một input và nhiều output, vector nằm ở phía **input**. Ta nhân từ input tới, mỗi bước là một JVP. Đó là **forward mode**.
 
 ## 4. Đếm số lượt
 
@@ -111,7 +111,7 @@ Mạng 100 lớp thì phải giữ activation của 100 lớp. Khi suy luận, c
 - Gradient checkpointing (bài [B4](../b-torch/04-hook-custom.md)) bỏ bớt activation rồi tính lại khi cần, đổi thời gian lấy bộ nhớ.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
-    1. JVP hỏi "input nhích thì output nhích thế nào". VJP hỏi "output này phụ thuộc mỗi input ra sao". Thư viện chỉ tính hai thứ này, không tính cả Jacobian.
+    1. JVP: biết input nhích thế nào, tính output nhích thế nào. VJP: biết gradient theo output, tính gradient theo input. Thư viện chỉ tính hai thứ này, không tính cả Jacobian.
     2. Một loss và nhiều tham số thì dùng reverse mode: một lượt cho mọi gradient, tốn khoảng vài lần forward.
     3. Reverse mode phải giữ giá trị trung gian. Với batch lớn, phần lớn bộ nhớ huấn luyện nằm ở đó.
 
@@ -125,7 +125,7 @@ Mạng 100 lớp thì phải giữ activation của 100 lớp. Khi suy luận, c
 
 Hessian là bảng đạo hàm bậc hai. Với $n$ tham số nó có $n^2$ số, không lưu nổi. Nhưng nhiều giải thuật chỉ cần $Hv$, tức gradient đổi thế nào khi tham số nhích theo hướng $v$.
 
-Đó đúng là câu hỏi của JVP, áp vào hàm gradient: *forward mode của hàm mà bên trong là reverse mode*. Chi phí chỉ khoảng vài lần một gradient.
+Đây đúng là câu hỏi của JVP, chỉ khác là hàm được hỏi là hàm tính gradient. Vậy ta chạy forward mode **trên** hàm gradient, còn bản thân hàm gradient dùng reverse mode. Chi phí chỉ khoảng vài lần tính một gradient.
 
 Thử với $f(x,y)=x^2y$ tại $(2,3)$. Gradient là $(2xy,\;x^2)=(12,4)$, Hessian là $\begin{pmatrix}6&4\\4&0\end{pmatrix}$. Với $v=(1,0)$, $Hv=(6,4)$.
 

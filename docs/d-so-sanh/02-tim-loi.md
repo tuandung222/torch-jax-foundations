@@ -58,7 +58,7 @@ loss thấp nhất có thể: 0.551
 ```
 
 ??? success "Lỗi ở đâu"
-    Softmax hai lần: một trong mô hình, một trong `cross_entropy`. Đầu vào của softmax thứ hai chỉ nằm trong $[0,1]$, nên xác suất lớn nhất với 3 lớp là $\frac{e}{e+2}=0.58$, và loss không bao giờ xuống dưới $0.551$, đúng con số in ra. Mô hình vẫn học, chỉ là chậm và kém. Sửa: bỏ `nn.Softmax`.
+    Softmax hai lần: một trong mô hình, một trong `cross_entropy`. Mô hình xuất ra xác suất, nên output tốt nhất có thể là 1 cho lớp đúng và 0 cho hai lớp kia. `torch.eye(3)` trong lệnh `print` chính là output lý tưởng đó, cho ba mẫu. Softmax thứ hai biến $(1,0,0)$ thành xác suất $\frac{e}{e+2}\approx0.576$ cho lớp đúng, chứ không phải 1. Vì vậy loss không bao giờ xuống dưới $-\ln\frac{e}{e+2}=0.551$, đúng con số in ra. Mô hình vẫn học, chỉ là chậm và kém. Sửa: bỏ `nn.Softmax`.
 
 ### Tình huống 3
 
@@ -168,10 +168,10 @@ giá trị: tensor([0., 2.]) | gradient: tensor([   nan, 0.2500])
 **Quy trình khi thấy `nan`:**
 
 1. **Bước đầu tiên hay sau một lúc?** Ngay bước đầu: dữ liệu có `nan`, hoặc một phép toán sai. Sau một lúc: thường là loss tăng vọt trước đó, nhìn lại chuẩn gradient.
-2. **Forward hay backward?** Loss đã là `nan` thì tìm ở forward. Loss bình thường mà gradient là `nan` thì nghĩ tới `sqrt`, `log`, phép chia, hoặc chuẩn tự viết (với JAX là cả `jnp.linalg.norm`) tại 0.
+2. **Forward hay backward?** Loss đã là `nan` thì tìm ở forward. Loss bình thường mà gradient là `nan` thì tìm phép có đạo hàm vô cùng hoặc không xác định tại 0: `sqrt`, `log`, phép chia. Độ dài vector (norm) tự viết cũng thuộc loại này, vì bên trong có căn bậc hai. `torch.linalg.norm` đã xử lý sẵn trường hợp đó, còn `jnp.linalg.norm` thì chưa.
 3. **Tìm đúng phép:** `torch.autograd.set_detect_anomaly(True)` chỉ ra dòng forward tương ứng với backward bị `nan`. JAX có `jax.config.update("jax_debug_nans", True)`, dừng ngay ở phép đầu tiên sinh ra `nan`.
 4. **Có dùng float16 không?** Thử lại với float32. Hết thì là tràn số.
-5. **Mặt nạ attention:** một hàng toàn $-\infty$ (câu rỗng, hoặc padding ở đầu câu) cho softmax là `nan`.
+5. **Mask của attention:** nếu một hàng toàn $-\infty$ thì softmax của hàng đó là `nan`, như đoạn code dưới. Hàng như vậy xuất hiện khi câu rỗng, hoặc khi padding nằm ở đầu câu: token đệm đầu tiên chỉ được nhìn chính nó, mà chính nó cũng bị che.
 
 ```python
 import torch
@@ -231,9 +231,9 @@ TracerBoolConversionError
 ```
 
 ??? success "Lỗi ở đâu"
-    `if` dựa trên giá trị trong lúc trace (bài [C2](../c-jax/02-trace-jaxpr.md)). Sửa không cần rẽ nhánh: `return x / jnp.maximum(jnp.linalg.norm(x), 1.0)`. Bản này còn an toàn khi `x` toàn 0, về giá trị.
+    `if` dựa trên giá trị trong lúc trace (bài [C2](../c-jax/02-trace-jaxpr.md)). Sửa không cần rẽ nhánh: `return x / jnp.maximum(jnp.linalg.norm(x), 1.0)`. Khi `x` toàn 0, bản này vẫn trả về đúng 0. Nhưng nếu lấy gradient tại đó thì được `nan`, vì `jnp.linalg.norm` không có đạo hàm tại 0 (mục 2, bước 2 của quy trình).
 
-## 4. Lỗi về tài nguyên
+## 4. Lỗi làm tốn bộ nhớ và thời gian
 
 ### Tình huống 9
 
@@ -283,7 +283,7 @@ số lần biên dịch: 3
 
 ## 5. Bốn phép thử nên chạy trước khi huấn luyện lâu
 
-1. **Loss lúc đầu.** Phân loại $C$ lớp với khởi tạo hợp lý thì gần $\ln C$. Lệch nhiều là có gì đó sai ở lớp cuối hoặc ở loss.
+1. **Loss lúc đầu.** Mô hình chưa học gì thì chia xác suất gần đều cho $C$ lớp, mỗi lớp khoảng $1/C$. Cross-entropy khi đó là $-\ln(1/C)=\ln C$, chẳng hạn 10 lớp thì khoảng 2.3. Lệch nhiều là có gì đó sai ở lớp cuối hoặc ở loss.
 2. **Học thuộc một batch.** Lấy 8 mẫu, huấn luyện tới khi loss về gần 0. Không được thì lỗi nằm ở code.
 3. **Sửa input, xem output.** Sửa mẫu thứ hai trong batch thì output của mẫu đầu không được đổi. Sửa token tương lai thì token quá khứ không được đổi. Cách này bắt lỗi `reshape` nhầm trục và lỗi mask.
 4. **So gradient với sai phân** cho mọi phép tự viết (bài [A4](../a-dao-ham/04-vjp-hay-gap.md)).
@@ -313,7 +313,7 @@ các mẫu ảnh hưởng tới output 0: [0, 1, 2, 3]
 ## 6. Câu hỏi phỏng vấn
 
 ??? question "Mô hình cho kết quả khác nhau giữa hai lần chạy dù đã đặt seed. Vì sao?"
-    Một số phép trên GPU cộng theo thứ tự không cố định, mà phép cộng số thực trong máy không có tính kết hợp, nên lệch ở chữ số cuối, rồi lớn dần qua huấn luyện. Ngoài ra: code trong worker của DataLoader dùng bộ sinh số không được đặt seed, như `np.random.default_rng()`, và `torch.backends.cudnn.benchmark` chọn thuật toán theo lần đo. `torch.use_deterministic_algorithms(True)` ép dùng bản cố định, chậm hơn, và báo lỗi khi một phép không có bản đó.
+    Có ba nguyên nhân hay gặp. Một là phép tính trên GPU: một số phép cộng nhiều số theo thứ tự mỗi lần mỗi khác. Máy làm tròn sau mỗi lần cộng, nên đổi thứ tự thì lệch ở chữ số cuối, và sai lệch đó lớn dần qua huấn luyện. Hai là bộ sinh số không được đặt seed, như `np.random.default_rng()` trong worker của DataLoader. Ba là `torch.backends.cudnn.benchmark`: khi bật, PyTorch đo thử vài thuật toán tích chập rồi chọn cái nhanh nhất, nên hai lần chạy có thể chọn khác nhau. Để tránh, `torch.use_deterministic_algorithms(True)` ép mỗi phép dùng bản luôn cho cùng kết quả. Bản đó chậm hơn, và phép nào không có thì báo lỗi.
 
 ??? question "Đánh giá trên tập validation thì tốt, triển khai thì kém. Phía code thì kiểm tra gì?"
     Quên `model.eval()` ở một trong hai nơi. Tiền xử lý khác nhau. Padding hoặc batch size khác làm output đổi: thử batch 1 so với batch 32 trên cùng mẫu. Kiểu số khác nhau. Rồi mới tới chuyện dữ liệu thay đổi theo thời gian.

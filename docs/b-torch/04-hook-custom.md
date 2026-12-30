@@ -35,7 +35,9 @@ gradient tới h: tensor([0.1000, 5.0000])
 gradient tới x: tensor([0.3000, 1.5000])
 ```
 
-*Hook trên module* chạy quanh forward hoặc backward của một lớp. Cách dùng phổ biến nhất là lấy activation ở giữa mạng mà không sửa mô hình:
+Hook thứ nhất chỉ in, không trả về gì, nên gradient giữ nguyên. Hook thứ hai chặn mọi số lớn hơn $0.5$, nên $(0.1,\,5.0)$ thành $(0.1,\,0.5)$. Đi ngược tiếp qua phép `x * 3` thì nhân với 3, ra $(0.3,\,1.5)$.
+
+*Hook trên module* chạy ngay trước hoặc ngay sau forward (hay backward) của một lớp. Cách dùng phổ biến nhất là lấy activation ở giữa mạng mà không sửa mô hình. Hàm đưa vào `register_forward_hook` nhận ba thứ: chính lớp đó, input của forward, và output:
 
 ```python
 import torch
@@ -53,7 +55,7 @@ print(saved["relu"].shape)
 torch.Size([3, 8])
 ```
 
-Hook là cách nhiều công cụ hoạt động: đo chuẩn gradient từng lớp, Grad-CAM, và cả DDP (nó gắn hook vào `AccumulateGrad` để biết gradient nào đã xong và gửi đi theo từng nhóm).
+Nhiều công cụ được xây bằng hook: công cụ ghi lại độ lớn (*norm*) của gradient ở từng lớp, Grad-CAM (tô màu vùng ảnh ảnh hưởng nhiều tới dự đoán), và cả DDP. DDP gắn hook vào `AccumulateGrad` để biết gradient nào đã tính xong, rồi gửi sang các GPU khác theo từng nhóm.
 
 Hook chỉ chạy khi gọi `model(x)`, không chạy khi gọi thẳng `model.forward(x)`. Đó là lý do luôn nên gọi kiểu thứ nhất.
 
@@ -65,7 +67,7 @@ Hook chỉ chạy khi gọi `model(x)`, không chạy khi gọi thẳng `model.f
 - công thức gọn hơn hoặc ổn định hơn công thức autograd tự ghép,
 - phép tính chạy ngoài PyTorch.
 
-**Ví dụ: làm tròn.** Đồ thị của `round` là các bậc thang: phẳng ở mọi nơi, nên đạo hàm bằng **0** hầu như khắp nơi. Đó là đáp án câu dự đoán đầu. Gradient bằng 0 thì không học được gì.
+**Ví dụ: làm tròn.** Mô hình lượng tử hóa làm tròn trọng số về một số ít mức, để mỗi số tốn ít bit hơn. Vẽ hàm `round` ra thì được các bậc thang. Mỗi bậc là một đoạn nằm ngang, nên đạo hàm bằng **0** ở hầu hết mọi điểm. Đó là đáp án câu dự đoán đầu. Gradient bằng 0 thì tham số không đổi, mô hình không học được gì.
 
 Mẹo thường dùng là **straight-through estimator**: forward vẫn làm tròn, backward coi như không làm tròn và cho gradient đi thẳng qua.
 
@@ -110,7 +112,15 @@ Gradient STE là gradient **sai có chủ ý**: nó chạy được trong thực
 
 ## 3. Giữ gì trong `ctx`
 
-Khi backward cần giá trị của forward, đưa nó vào `ctx.save_for_backward`, đừng gán `ctx.x = x`:
+Khi backward cần một tensor của forward, đưa tensor đó vào `ctx.save_for_backward`, đừng gán `ctx.x = x`. Chỉ những thứ không phải tensor, như một con số hay một hàm, mới gán thẳng vào `ctx`.
+
+Ví dụ là hàm softplus $\ln(1+e^x)$, có đạo hàm đúng bằng sigmoid của $x$. Với $x=500$ thì $e^{500}$ tràn số, nên forward dùng một dạng tương đương không bị tràn:
+
+$$
+\ln(1+e^x)=\max(x,0)+\ln(1+e^{-|x|}) .
+$$
+
+Trong code, `log1p(z)` là $\ln(1+z)$. Hàm `gradcheck` ở cuối so backward vừa viết với sai phân (bài [A4](../a-dao-ham/04-vjp-hay-gap.md) mục 4):
 
 ```python
 import torch
@@ -159,7 +169,11 @@ Lúc cao nhất chỉ giữ khoảng $10+10=20$ thay vì 100. Mỗi lớp chạy
 
 Nếu forward tốn 1 và backward tốn 2 thì tổng đi từ 3 lên 4, tức chậm hơn khoảng 33%. Với $n$ lớp, chia thành $\sqrt n$ đoạn cho bộ nhớ cỡ $2\sqrt n$.
 
-Tự viết được trong hơn mười dòng, nhờ `Function`. Forward chạy trong `no_grad` nên không giữ gì ngoài input. Backward chạy lại hàm, lần này có ghi đồ thị, rồi gọi `backward` trên đồ thị nhỏ đó:
+Tự viết được trong hơn mười dòng, nhờ `Function`:
+
+- `forward` nhận hàm cần chạy (`run`) và input `x`. Nó chạy `run` trong `no_grad`, nên không giữ gì ngoài `x`.
+- `backward` nhận `grad`, là gradient mà phần sau của mạng gửi về. Nó chạy lại `run`, lần này có ghi đồ thị, rồi gọi `out.backward(grad)` để đi ngược qua đồ thị nhỏ đó, bắt đầu từ `grad`.
+- `backward` trả về hai giá trị vì `forward` có hai input: `None` cho `run`, vì `run` không phải tensor, và gradient cho `x`.
 
 ```python
 import torch
@@ -194,7 +208,7 @@ print("gradient bằng nhau:", torch.allclose(plain, x.grad))
 gradient bằng nhau: True
 ```
 
-Bây giờ đếm xem nó tiết kiệm được bao nhiêu trên mạng 100 lớp. `saved_tensors_hooks(pack, unpack)` gọi `pack` mỗi khi autograd giữ lại một tensor. Ở đây `pack` chỉ ghi lại để đếm, rồi trả nguyên tensor. Lớp `Checkpoint` ở trên có sẵn trong `src/mini/checkpoint.py`.
+Bây giờ đếm xem checkpointing tiết kiệm được bao nhiêu trên mạng 100 lớp. `saved_tensors_hooks(pack, unpack)` cho ta chen vào lúc autograd giữ giá trị: `pack` chạy mỗi khi một tensor được giữ lại, `unpack` chạy khi backward lấy tensor đó ra. Ở đây `pack` ghi lại địa chỉ của tensor để đếm rồi trả nguyên tensor, còn `unpack` không làm gì (`lambda t: t`). Lớp `Checkpoint` ở trên có sẵn trong `src/mini/checkpoint.py`.
 
 ```python
 import torch
@@ -243,9 +257,14 @@ gradient bằng nhau: True
 
 101 gồm input `x` và 100 output của ReLU. 11 gồm input của 10 đoạn, cộng với output cuối mà `square()` trong loss giữ lại. Khi backward chạy tới một đoạn, đoạn đó tạm giữ thêm activation của 10 lớp bên trong, như đã tính ở trên.
 
-Bản này cần input có `requires_grad=True`. Nếu không, output cũng không nối vào đồ thị, và tham số trong khối không nhận gradient.
+Bản này cần input `x` có `requires_grad=True`. Lý do là `apply` chỉ nhìn các tensor được truyền thẳng vào nó, còn tham số của khối nằm bên trong `run` nên `apply` không thấy. Nếu `x` không cần gradient thì `apply` coi như cả phép này không cần gradient. Khi đó output không nối vào đồ thị, và tham số trong khối không nhận gradient.
 
-Bản thật là `torch.utils.checkpoint.checkpoint(f, x, use_reentrant=False)`. Nó không cần điều kiện đó, và còn lo hai việc mà bản trên bỏ qua: **khôi phục trạng thái ngẫu nhiên**, để Dropout lần chạy lại cho đúng mask cũ, và autocast. Với `use_reentrant=False`, nó dùng `saved_tensors_hooks` thay vì gọi `backward` lồng bên trong.
+Trong thực tế thì dùng `torch.utils.checkpoint.checkpoint(f, x, use_reentrant=False)`. Hàm này không cần điều kiện trên, và lo thêm hai việc mà bản tự viết bỏ qua:
+
+- **Trạng thái ngẫu nhiên:** khôi phục lại trước khi chạy lần hai, để Dropout cho đúng mask cũ.
+- **Kiểu số:** chạy lại với đúng thiết lập `autocast` của lần đầu (`autocast` chọn 16 hay 32 bit cho từng phép, bài [B5](05-vong-huan-luyen.md) mục 6).
+
+*Reentrant* là kiểu cài đặt gọi một `backward()` lồng bên trong một `backward()` khác, như bản tự viết ở trên. Đặt `use_reentrant=False` thì PyTorch không làm vậy mà dùng `saved_tensors_hooks`.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. Hook cho phép xem hoặc sửa activation và gradient mà không đổi code mô hình.

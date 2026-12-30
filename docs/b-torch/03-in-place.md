@@ -15,7 +15,7 @@
 
 ## 1. Chuyện gì có thể hỏng
 
-Phép in-place ghi đè lên bộ nhớ thay vì tạo tensor mới. Trong PyTorch, tên phép có dấu gạch dưới ở cuối (`mul_`, `add_`, `relu_`), cùng với `x += 1` và `x[i] = v`.
+Phép **in-place** (sửa tại chỗ) ghi đè kết quả lên bộ nhớ của tensor cũ thay vì tạo tensor mới. Trong PyTorch, các phép có tên kết thúc bằng dấu gạch dưới (`mul_`, `add_`, `relu_`) đều là in-place. `x += 1` và `x[i] = v` cũng vậy.
 
 Nhớ lại bài B2: một số nút **giữ lại giá trị** để dùng lúc backward. Nếu giữa chừng có ai ghi đè giá trị đó, backward sẽ tính ra con số sai.
 
@@ -70,7 +70,7 @@ Muốn đoán trước thì hỏi: phép sinh ra `y` có giữ output không? C�
 
 `y.detach()` trả về tensor mới **không nối vào đồ thị**, nhưng **dùng chung bộ nhớ** với `y`, và dùng chung cả bộ đếm phiên bản. Vì vậy sửa qua bản detach vẫn bị phát hiện.
 
-`y.data` cũng cho tensor dùng chung bộ nhớ, nhưng có bộ đếm **riêng**. Sửa qua nó thì không ai biết:
+`y.data` cũng trả về một tensor dùng chung bộ nhớ, nhưng tensor này có bộ đếm **riêng**. Sửa qua `y.data` thì bộ đếm của `y` không tăng, nên autograd không phát hiện được:
 
 ```python
 import torch
@@ -160,7 +160,10 @@ no_grad: dùng lại được, tensor(2.)
 inference_mode: Inference tensors cannot be saved for backward
 ```
 
-**Đóng băng khác với `no_grad`.** Khi fine-tune chỉ lớp cuối, đặt `requires_grad_(False)` cho phần thân. Vì input và tham số của thân đều không cần gradient, đồ thị chỉ bắt đầu từ lớp cuối, và bộ nhớ cũng giảm. Nhưng nếu phần cần học nằm **trước** phần đóng băng (như soft prompt), gradient phải đi xuyên qua thân, nên không được bọc thân trong `no_grad()`.
+**Đóng băng khác với `no_grad`.** Đóng băng một phần mô hình là đặt `requires_grad_(False)` cho tham số của phần đó. Có hai trường hợp:
+
+- *Phần cần học nằm sau phần đóng băng*, như khi fine-tune chỉ lớp cuối. Input và tham số của phần đóng băng đều không cần gradient, nên đồ thị chỉ bắt đầu từ lớp cuối. Bộ nhớ giảm giống như khi dùng `no_grad()`.
+- *Phần cần học nằm trước phần đóng băng*, như soft prompt (vài vector học được, ghép vào trước câu input). Gradient phải đi xuyên qua phần đóng băng mới tới được soft prompt. Nếu bọc phần đóng băng trong `no_grad()` thì đường đi bị cắt, và soft prompt không học được.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. In-place chỉ hỏng khi ghi đè lên giá trị đang được giữ cho backward. Version counter phát hiện chuyện đó.
@@ -181,7 +184,7 @@ View dùng chung bộ nhớ với bản gốc. Vậy khi sửa view, đồ thị
 import torch
 
 x = torch.ones(3, requires_grad=True)
-base = x * 1
+base = x * 1  # x là leaf, không được sửa in-place, nên sửa trên kết quả của một phép
 print("trước:", base.grad_fn.name())
 base[0].mul_(10)  # sửa qua một view
 print("sau:  ", base.grad_fn.name())

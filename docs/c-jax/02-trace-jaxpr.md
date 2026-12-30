@@ -13,7 +13,7 @@
     1. Trong hàm được `jit`, `print(x)` in ra gì? Còn `print(x.shape)`?
     2. `if x.shape[0] > 10:` trong `jit` có lỗi không? Còn `if x > 10:`?
 
-## 1. Vật thế chỗ
+## 1. Lấy đồ thị bằng cách gọi hàm với một vật thế chỗ
 
 Làm sao biết một hàm Python gồm những phép tính nào, mà không phải đọc mã nguồn của nó? Cách của JAX: **gọi hàm đó với một vật giả vờ là mảng**, và mỗi khi ai làm phép tính trên vật ấy thì ghi lại.
 
@@ -73,8 +73,8 @@ Cùng một thứ. Bản ghi của JAX gọi là **jaxpr** (*JAX expression*).
 
 Đọc lại dòng vừa in, từ trái sang:
 
-- `lambda ; a:f32[] b:f32[]`: hai input, kiểu float32, shape rỗng tức là một số. Trước dấu `;` là chỗ cho các mảng hằng.
-- `let ...`: từng dòng một phép. Mỗi biến được gán **đúng một lần**, không bao giờ bị sửa.
+- `lambda ; a:f32[] b:f32[]`: hai input, kiểu float32, shape rỗng tức là một số. Phía trước dấu `;` đầu tiên dành cho các mảng mà hàm dùng nhưng không nhận qua tham số. Ở đây không có mảng nào như vậy nên để trống.
+- `let ...`: các phép tính. `c:f32[] = mul a b` đọc là: nhân `a` với `b`, đặt tên kết quả là `c`. Khi in gọn trên một dòng, các phép cách nhau bằng dấu `;`. Mỗi biến được gán **đúng một lần**, không bao giờ bị sửa.
 - `in (d,)`: kết quả.
 
 Điều quan trọng nhất: **tracer biết shape và kiểu số, không biết giá trị**. Chữ `f32[3]` có trong jaxpr, còn con số bên trong thì không. Vì vậy một jaxpr dùng được cho mọi input cùng shape và kiểu.
@@ -107,11 +107,14 @@ print(jax.make_jaxpr(f, static_argnums=1)(jnp.ones(3), 2))
   in (e,) }
 ```
 
-`static_argnums=1` báo rằng `power` là số Python thường, biết trước khi trace (bài [C3](03-jit.md)). Trong bản ghi, `broadcast_in_dim` tạo mảng toàn số 1, còn `reduce_sum[axes=(0,) ...]` là tổng theo trục 0.
+`static_argnums=1` báo rằng tham số ở vị trí 1 (đếm từ 0), tức `power`, là số Python thường, biết trước khi trace (bài [C3](03-jit.md)). Cách đọc bản ghi:
+
+- `1.0:f32[]` là một hằng số viết thẳng vào chương trình. `broadcast_in_dim` chép nó ra thành mảng 3 phần tử.
+- Phần trong ngoặc vuông sau tên phép là tùy chọn của phép đó. `reduce_sum[axes=(0,) ...]` là tổng theo trục 0. `out_sharding` chỉ có nghĩa khi chạy trên nhiều thiết bị, ở đây bỏ qua.
 
 Vòng `for` và câu `if` **biến mất**. Chúng đã chạy xong lúc trace, chỉ còn lại các phép tính mà chúng gây ra. Vòng lặp 1000 lần thì jaxpr có 1000 dòng. Ta sẽ quay lại chuyện này ở bài C3.
 
-## 3. Hai loại giá trị
+## 3. Giá trị nào biết được lúc trace
 
 Trong lúc trace, có hai loại giá trị cùng tồn tại:
 
@@ -147,7 +150,9 @@ TracerBoolConversionError
 Attempted boolean conversion of traced array with shape bool[].
 ```
 
-Nghĩ lại thì không thể khác được. JAX đang ghi **một** bản ghi dùng cho mọi `x`. Câu hỏi "`x` có lớn hơn 10 không" chưa có câu trả lời, nên không biết ghi nhánh nào.
+Dòng đầu cho thấy `x` là một tracer. Dấu `~` trước `float32` là cách in gọn của `weak_type`, bỏ qua được như ở bài [A2](../a-dao-ham/02-forward-reverse.md).
+
+Câu `if` thì buộc phải lỗi. JAX đang ghi **một** bản dùng cho mọi `x`. Câu hỏi "`x` có lớn hơn 10 không" chưa có câu trả lời, nên không biết ghi nhánh nào.
 
 ## 4. Bốn lỗi hay gặp và cách sửa
 
@@ -178,8 +183,8 @@ gọi numpy                TracerArrayConversionError
 
 | Lỗi | Vì sao | Sửa |
 |---|---|---|
-| `if x > 0` | cần giá trị để chọn nhánh | `jnp.where(x > 0, a, b)`, hoặc `jax.lax.cond` |
-| `jnp.zeros(n)` với `n` là input | shape phải biết lúc trace | cho `n` thành static (`static_argnums`), hoặc cấp sẵn cỡ tối đa |
+| `if x > 0` | cần giá trị để chọn nhánh | `jnp.where(x > 0, a, b)`, hoặc `jax.lax.cond`, bản `if` của JAX (bài [C3](03-jit.md)) |
+| `jnp.zeros(n)` với `n` là input | shape phải biết lúc trace | cho `n` thành static (`static_argnums`), hoặc luôn tạo mảng cỡ lớn nhất có thể cần rồi che phần thừa |
 | `x[x > 0]` | số phần tử của kết quả phụ thuộc giá trị | `jnp.where(x > 0, x, 0)`, giữ nguyên cỡ |
 | `np.sin(x)` | numpy cần số thật | `jnp.sin(x)` |
 
@@ -230,9 +235,16 @@ print(jax.make_jaxpr(jax.grad(lambda a, b: a * b + a))(2.0, 3.0))
   in (e,) }
 ```
 
-Nhìn vào thấy chương trình tính gradient: cho $b\times1+1$, tức $b+1$. Phép `add_any` là phép cộng gradient từ hai đường, chính là "cộng các đường" của bài [A1](../a-dao-ham/01-do-thi.md). Dòng có dấu `_` là kết quả forward không ai dùng, XLA sẽ bỏ đi.
+Đọc từng dòng:
 
-Đây là khác biệt lớn với PyTorch: ở đó gradient là việc của một **engine** đi trên đồ thị lúc chạy. Ở JAX, gradient là một **chương trình** khác, trông không khác gì chương trình thường. Vì vậy nó đem đi `jit`, `vmap`, hay lấy `grad` lần nữa đều được.
+- Hai dòng đầu là forward. Tên `_` nghĩa là kết quả không ai dùng, XLA sẽ bỏ dòng đó đi.
+- Hai dòng sau là đường về. Số `1.0` là gradient của output theo chính nó, tức giá trị bắt đầu của chiều ngược.
+- Dòng `d` là đường qua phép nhân: $1\times b$.
+- Dòng `e` cộng thêm đường đi thẳng từ `a` tới phép cộng, đóng góp $1$. Kết quả là $b+1$.
+
+Phép cộng gradient từ nhiều đường có tên riêng là `add_any`. Đây chính là bước "cộng các đường" của bài [A1](../a-dao-ham/01-do-thi.md).
+
+PyTorch làm khác hẳn: một **engine** đi trên đồ thị lúc chạy để tính gradient. Trong JAX, phần tính gradient cũng là một **chương trình** như mọi chương trình khác. Vì vậy ta có thể `jit` nó, `vmap` nó, hoặc lấy `grad` của nó thêm lần nữa.
 
 !!! abstract "Nếu chỉ nhớ ba điều"
     1. JAX gọi hàm của ta với tracer để ghi lại các phép tính thành jaxpr.
